@@ -1,0 +1,484 @@
+"""Boîtes de dialogue de Transcr8."""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
+                               QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPlainTextEdit, QPushButton, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
+
+from transcr8.brain.enrollment import SCRIPT_FR
+from transcr8.export.writers import EXPORTERS, ExportOptions
+
+LANGS = [("Français + anglais (détection auto)", "auto"), ("Français seulement", "fr"),
+         ("Anglais seulement", "en")]
+
+
+def _buttons(dlg: QDialog, ok_text: str = "OK") -> QDialogButtonBox:
+    bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    bb.button(QDialogButtonBox.Ok).setText(ok_text)
+    bb.button(QDialogButtonBox.Cancel).setText("Annuler")
+    bb.accepted.connect(dlg.accept)
+    bb.rejected.connect(dlg.reject)
+    return bb
+
+
+class NewSessionDialog(QDialog):
+    def __init__(self, lexicons: list[str], active: list[str], language: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Nouvelle session")
+        self.setMinimumWidth(460)
+        f = QFormLayout(self)
+        self.title = QLineEdit()
+        self.title.setPlaceholderText("ex. Colloque de cardiologie — bloc 2")
+        self.client = QLineEdit()
+        self.place = QLineEdit()
+        self.lang = QComboBox()
+        for label, code in LANGS:
+            self.lang.addItem(label, code)
+        self.lang.setCurrentIndex([c for _, c in LANGS].index(language) if language in dict((c, 1) for _, c in LANGS) else 0)
+        self.lex = QListWidget()
+        for name in lexicons:
+            if name == "Noms des intervenants":
+                continue
+            it = QListWidgetItem(name)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if name in active else Qt.Unchecked)
+            self.lex.addItem(it)
+        self.lex.setMaximumHeight(130)
+        f.addRow("Titre", self.title)
+        f.addRow("Client", self.client)
+        f.addRow("Lieu", self.place)
+        f.addRow("Langue", self.lang)
+        f.addRow("Lexiques actifs", self.lex)
+        f.addRow(_buttons(self, "Créer"))
+
+    def values(self) -> dict:
+        lex = [self.lex.item(i).text() for i in range(self.lex.count())
+               if self.lex.item(i).checkState() == Qt.Checked]
+        return {"title": self.title.text().strip() or "Session", "client": self.client.text().strip(),
+                "place": self.place.text().strip(), "language": self.lang.currentData(), "lexicons": lex}
+
+
+class SegmentDialog(QDialog):
+    """Modifier un passage : texte, intervenant, et apprendre une correction."""
+
+    def __init__(self, seg, speakers: list, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Modifier le passage")
+        self.setMinimumWidth(560)
+        v = QVBoxLayout(self)
+        self.text = QPlainTextEdit(seg.text)
+        self.speaker = QComboBox()
+        for sp in speakers:
+            self.speaker.addItem(sp.name, sp.id)
+        idx = self.speaker.findData(seg.speaker)
+        self.speaker.setCurrentIndex(max(0, idx))
+        f = QFormLayout()
+        f.addRow("Intervenant", self.speaker)
+        v.addLayout(f)
+        v.addWidget(QLabel("Texte (verbatim) — le mode épuré est recalculé automatiquement :"))
+        v.addWidget(self.text)
+        box = QHBoxLayout()
+        self.wrong = QLineEdit()
+        self.wrong.setPlaceholderText("mot mal reconnu")
+        self.right = QLineEdit()
+        self.right.setPlaceholderText("bonne orthographe")
+        box.addWidget(QLabel("Apprendre :"))
+        box.addWidget(self.wrong)
+        box.addWidget(QLabel("→"))
+        box.addWidget(self.right)
+        v.addLayout(box)
+        v.addWidget(QLabel("La correction apprise sera appliquée partout, dans cette session et les suivantes.",
+                           objectName="muted"))
+        v.addWidget(_buttons(self, "Enregistrer"))
+
+    def values(self) -> dict:
+        return {"text": self.text.toPlainText().strip(), "speaker": self.speaker.currentData(),
+                "learn": (self.wrong.text().strip(), self.right.text().strip())}
+
+
+class SpeakerDialog(QDialog):
+    def __init__(self, sp, can_save_voice: bool, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Intervenant")
+        self.setMinimumWidth(440)
+        f = QFormLayout(self)
+        self.name = QLineEdit(sp.name if not sp.is_unknown else "")
+        self.name.setPlaceholderText(sp.name)
+        self.role = QLineEdit(sp.role)
+        self.org = QLineEdit(sp.organization)
+        f.addRow("Nom", self.name)
+        f.addRow("Fonction", self.role)
+        f.addRow("Organisation", self.org)
+        self.save_voice = QCheckBox("Ajouter cette voix au cerveau (reconnaissance aux prochaines sessions)")
+        self.consent = QCheckBox("J'ai obtenu le consentement de cette personne")
+        self.save_voice.setEnabled(can_save_voice and not sp.voice_id)
+        self.consent.setEnabled(False)
+        self.save_voice.toggled.connect(self.consent.setEnabled)
+        f.addRow(self.save_voice)
+        f.addRow(self.consent)
+        f.addRow(_buttons(self, "Appliquer"))
+
+    def accept(self):
+        if self.save_voice.isChecked() and not self.consent.isChecked():
+            QMessageBox.warning(self, "Consentement requis",
+                                "Une empreinte vocale est une donnée biométrique : le consentement de la "
+                                "personne est obligatoire avant de l'enregistrer.")
+            return
+        if not self.name.text().strip():
+            QMessageBox.warning(self, "Nom manquant", "Indiquez un nom.")
+            return
+        super().accept()
+
+
+class EnrollmentReviewDialog(QDialog):
+    """Fiche à valider après l'analyse d'un enregistrement standardisé."""
+
+    def __init__(self, res, source: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Valider l'intervenant — {Path(source).name}")
+        self.setMinimumWidth(560)
+        v = QVBoxLayout(self)
+        q = res.quality
+        if q is not None:
+            rep = (f"Durée {q.duration:.0f} s · signal/bruit {q.snr_db:.0f} dB · "
+                   f"voix détectée {q.speech_ratio * 100:.0f} %")
+            v.addWidget(QLabel(rep, objectName="muted"))
+            for pb in q.problems:
+                lab = QLabel("⚠ " + pb)
+                lab.setStyleSheet("color:#ff6b5a;")
+                v.addWidget(lab)
+        if res.name_mismatch:
+            lab = QLabel(f"⚠ Le nom entendu ne correspond pas au nom du fichier ({res.filename_hint}).")
+            lab.setStyleSheet("color:#f1c40f;")
+            v.addWidget(lab)
+        f = QFormLayout()
+        self.name = QLineEdit(res.name)
+        self.spelled = QLineEdit(res.spelled)
+        self.role = QLineEdit(res.role)
+        self.org = QLineEdit(res.organization)
+        self.expires = QDateEdit(QDate.fromString((date.today() + timedelta(days=365)).isoformat(), Qt.ISODate))
+        self.expires.setCalendarPopup(True)
+        self.no_expiry = QCheckBox("Pas d'expiration")
+        f.addRow("Nom complet", self.name)
+        f.addRow("Épellation entendue", self.spelled)
+        f.addRow("Fonction", self.role)
+        f.addRow("Organisation", self.org)
+        row = QHBoxLayout()
+        row.addWidget(self.expires)
+        row.addWidget(self.no_expiry)
+        w = QWidget()
+        w.setLayout(row)
+        f.addRow("Supprimer le", w)
+        v.addLayout(f)
+        if res.consent:
+            lab = QLabel("✔ Consentement enregistré dans le fichier : « " + res.consent_text + " »")
+            lab.setStyleSheet("color:#2ecc71;")
+            lab.setWordWrap(True)
+            v.addWidget(lab)
+        self.consent = QCheckBox("Consentement obtenu (enregistré ou écrit)")
+        self.consent.setChecked(res.consent)
+        v.addWidget(self.consent)
+        self.force = QCheckBox("Ignorer les avertissements de qualité")
+        self.force.setVisible(bool(q and q.problems))
+        v.addWidget(self.force)
+        if res.transcript:
+            t = QPlainTextEdit(res.transcript)
+            t.setReadOnly(True)
+            t.setMaximumHeight(110)
+            v.addWidget(QLabel("Ce qui a été entendu :"))
+            v.addWidget(t)
+        self.q = q
+        v.addWidget(_buttons(self, "Ajouter au cerveau"))
+
+    def accept(self):
+        if not self.consent.isChecked():
+            QMessageBox.warning(self, "Consentement requis", "Le consentement de la personne est obligatoire.")
+            return
+        if self.q and self.q.problems and not self.force.isChecked():
+            QMessageBox.warning(self, "Qualité insuffisante",
+                                "Corrigez l'enregistrement ou cochez « Ignorer les avertissements ».")
+            return
+        if not self.name.text().strip():
+            return
+        super().accept()
+
+    def values(self) -> dict:
+        return {"name": self.name.text().strip(), "spelled": self.spelled.text().strip(),
+                "role": self.role.text().strip(), "organization": self.org.text().strip(),
+                "consent": self.consent.isChecked(),
+                "expires": "" if self.no_expiry.isChecked() else self.expires.date().toString(Qt.ISODate)}
+
+
+class RecordEnrollmentDialog(QDialog):
+    """Enregistrer un intervenant au soundcheck, à travers la matrice (même chaîne que la session)."""
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.chunks = []
+        self.setWindowTitle("Enregistrer un intervenant")
+        self.setMinimumWidth(620)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Faites lire ce texte à l'intervenant, au micro, à travers la matrice :"))
+        t = QPlainTextEdit(SCRIPT_FR)
+        t.setReadOnly(True)
+        t.setMinimumHeight(170)
+        v.addWidget(t)
+        self.timer_lbl = QLabel("00 s", objectName="time")
+        v.addWidget(self.timer_lbl, alignment=Qt.AlignCenter)
+        self.btn = QPushButton("● Démarrer l'enregistrement", objectName="rec")
+        self.btn.setCheckable(True)
+        self.btn.toggled.connect(self._toggle)
+        v.addWidget(self.btn)
+        v.addWidget(_buttons(self, "Analyser"))
+        self._t = QTimer(self, interval=250, timeout=self._tick)
+
+    def _toggle(self, on: bool):
+        if on:
+            self.chunks = []
+            self.engine.tap = self.chunks.append
+            self._t.start()
+            self.btn.setText("■ Arrêter")
+        else:
+            self.engine.tap = None
+            self._t.stop()
+            self.btn.setText("● Recommencer")
+
+    def _tick(self):
+        n = sum(len(c) for c in self.chunks) / self.engine.sr
+        self.timer_lbl.setText(f"{n:02.0f} s")
+
+    def reject(self):
+        self.engine.tap = None
+        super().reject()
+
+    def accept(self):
+        self.engine.tap = None
+        if not self.chunks:
+            return
+        super().accept()
+
+
+class LexiconDialog(QDialog):
+    def __init__(self, brain, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self.setWindowTitle("Lexiques")
+        self.resize(720, 480)
+        h = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.list = QListWidget()
+        self.list.addItems(sorted(brain.lexicons))
+        self.list.currentTextChanged.connect(self._show)
+        left.addWidget(self.list)
+        for txt, fn in (("Nouveau lexique", self._new), ("Importer un fichier…", self._import),
+                        ("Supprimer le lexique", self._delete)):
+            b = QPushButton(txt)
+            b.clicked.connect(fn)
+            left.addWidget(b)
+        h.addLayout(left, 1)
+        right = QVBoxLayout()
+        right.addWidget(QLabel("Un terme par ligne (noms propres, médicaments, sigles, jargon) :"))
+        self.edit = QPlainTextEdit()
+        right.addWidget(self.edit)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Save).setText("Enregistrer")
+        bb.button(QDialogButtonBox.Close).setText("Fermer")
+        bb.accepted.connect(self._save)
+        bb.rejected.connect(self.reject)
+        right.addWidget(bb)
+        h.addLayout(right, 2)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+
+    def _show(self, name: str):
+        self.edit.setPlainText("\n".join(self.brain.lexicons.get(name, [])))
+
+    def _save(self):
+        it = self.list.currentItem()
+        if it is None:
+            return
+        terms = [t.strip() for t in self.edit.toPlainText().splitlines() if t.strip()]
+        self.brain.lexicons[it.text()] = list(dict.fromkeys(terms))
+        self.brain.save()
+
+    def _new(self):
+        name, ok = QInputDialog.getText(self, "Nouveau lexique", "Nom (ex. Médical, Juridique, Client X) :")
+        if ok and name.strip() and name.strip() not in self.brain.lexicons:
+            self.brain.lexicons[name.strip()] = []
+            self.brain.save()
+            self.list.addItem(name.strip())
+            self.list.setCurrentRow(self.list.count() - 1)
+
+    def _import(self):
+        it = self.list.currentItem()
+        if it is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Importer", "", "Listes (*.txt *.csv *.xlsx *.docx)")
+        if path:
+            try:
+                n = self.brain.import_lexicon(it.text(), Path(path))
+                self._show(it.text())
+                QMessageBox.information(self, "Import", f"{n} terme(s) ajouté(s).")
+            except Exception as e:
+                QMessageBox.critical(self, "Import impossible", str(e))
+
+    def _delete(self):
+        it = self.list.currentItem()
+        if it and QMessageBox.question(self, "Supprimer", f"Supprimer le lexique « {it.text()} » ?") == QMessageBox.Yes:
+            self.brain.lexicons.pop(it.text(), None)
+            self.brain.save()
+            self.list.takeItem(self.list.row(it))
+
+
+class CorrectionsDialog(QDialog):
+    def __init__(self, brain, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self.setWindowTitle("Corrections apprises")
+        self.resize(560, 420)
+        v = QVBoxLayout(self)
+        self.t = QTableWidget(0, 2)
+        self.t.setHorizontalHeaderLabels(["Entendu", "Remplacé par"])
+        self.t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        for w, r in sorted(brain.corrections.items()):
+            self._add(w, r)
+        v.addWidget(self.t)
+        row = QHBoxLayout()
+        for txt, fn in (("Ajouter", lambda: self._add("", "")), ("Supprimer", self._del)):
+            b = QPushButton(txt)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        v.addLayout(row)
+        v.addWidget(_buttons(self, "Enregistrer"))
+
+    def _add(self, w, r):
+        i = self.t.rowCount()
+        self.t.insertRow(i)
+        self.t.setItem(i, 0, QTableWidgetItem(w))
+        self.t.setItem(i, 1, QTableWidgetItem(r))
+
+    def _del(self):
+        for r in sorted({i.row() for i in self.t.selectedIndexes()}, reverse=True):
+            self.t.removeRow(r)
+
+    def accept(self):
+        d = {}
+        for i in range(self.t.rowCount()):
+            w, r = self.t.item(i, 0), self.t.item(i, 1)
+            if w and r and w.text().strip() and r.text().strip():
+                d[w.text().strip()] = r.text().strip()
+        self.brain.corrections = d
+        self.brain.save()
+        super().accept()
+
+
+class VoicesDialog(QDialog):
+    """Liste des voix enregistrées dans le cerveau."""
+
+    def __init__(self, brain, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self.setWindowTitle("Voix enregistrées")
+        self.resize(760, 420)
+        v = QVBoxLayout(self)
+        self.t = QTableWidget(0, 5)
+        self.t.setHorizontalHeaderLabels(["Nom", "Fonction", "Organisation", "Consentement", "Expire le"])
+        self.t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.t.setSelectionBehavior(QTableWidget.SelectRows)
+        self.t.setEditTriggers(QTableWidget.NoEditTriggers)
+        v.addWidget(self.t)
+        row = QHBoxLayout()
+        b = QPushButton("Supprimer définitivement")
+        b.clicked.connect(self._delete)
+        row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addWidget(QLabel("La suppression efface l'empreinte vocale et l'enregistrement de consentement.",
+                           objectName="muted"))
+        self.refresh()
+
+    def refresh(self):
+        self.t.setRowCount(0)
+        for rec in sorted(self.brain.voices.values(), key=lambda r: r.name):
+            i = self.t.rowCount()
+            self.t.insertRow(i)
+            for j, val in enumerate([rec.name, rec.role, rec.organization,
+                                     "Oui" if rec.consent else "Non", rec.expires or "—"]):
+                it = QTableWidgetItem(val)
+                it.setData(Qt.UserRole, rec.id)
+                self.t.setItem(i, j, it)
+
+    def _delete(self):
+        rows = {i.row() for i in self.t.selectedIndexes()}
+        if not rows:
+            return
+        names = [self.t.item(r, 0).text() for r in rows]
+        if QMessageBox.question(self, "Supprimer", "Supprimer définitivement : " + ", ".join(names) + " ?") \
+                == QMessageBox.Yes:
+            for r in rows:
+                self.brain.delete_voice(self.t.item(r, 0).data(Qt.UserRole))
+            self.refresh()
+
+
+class ExportDialog(QDialog):
+    def __init__(self, settings, mode: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Exporter la transcription")
+        self.setMinimumWidth(460)
+        f = QFormLayout(self)
+        self.checks = {}
+        box = QVBoxLayout()
+        for k in EXPORTERS:
+            c = QCheckBox(k)
+            c.setChecked(k in ("Word (.docx)", "PDF"))
+            self.checks[k] = c
+            box.addWidget(c)
+        w = QWidget()
+        w.setLayout(box)
+        f.addRow("Formats", w)
+        self.mode = QComboBox()
+        self.mode.addItem("Épuré (texte propre et lisible)", "epure")
+        self.mode.addItem("Verbatim (avec les « euh »)", "verbatim")
+        self.mode.setCurrentIndex(0 if mode == "epure" else 1)
+        f.addRow("Mode", self.mode)
+        self.ts = QCheckBox("Inclure l'horodatage")
+        self.ts.setChecked(settings.export_timestamps)
+        f.addRow(self.ts)
+        self.markers = QCheckBox("Inclure les marqueurs")
+        self.markers.setChecked(True)
+        f.addRow(self.markers)
+        self.unc = QCheckBox("Surligner les passages incertains (version de travail)")
+        f.addRow(self.unc)
+        self.offset = QDoubleSpinBox()
+        self.offset.setRange(-86400, 86400)
+        self.offset.setSuffix(" s")
+        self.offset.setValue(settings.timecode_offset)
+        f.addRow("Décalage timecode (vidéo)", self.offset)
+        lrow = QHBoxLayout()
+        self.logo = QLineEdit(settings.export_logo)
+        b = QPushButton("…")
+        b.clicked.connect(self._logo)
+        lrow.addWidget(self.logo)
+        lrow.addWidget(b)
+        lw = QWidget()
+        lw.setLayout(lrow)
+        f.addRow("Logo (Word/PDF)", lw)
+        f.addRow(_buttons(self, "Exporter"))
+
+    def _logo(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Logo", "", "Images (*.png *.jpg *.jpeg)")
+        if p:
+            self.logo.setText(p)
+
+    def values(self) -> tuple[list[str], ExportOptions]:
+        kinds = [k for k, c in self.checks.items() if c.isChecked()]
+        return kinds, ExportOptions(mode=self.mode.currentData(), timestamps=self.ts.isChecked(),
+                                    offset=self.offset.value(), markers=self.markers.isChecked(),
+                                    highlight_uncertain=self.unc.isChecked(), logo=self.logo.text())

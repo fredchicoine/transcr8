@@ -1,0 +1,94 @@
+"""Chemins et réglages globaux. Tout reste sur le disque local."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from transcr8 import APP_NAME
+
+# Aucun accès réseau : les modèles sont fournis avec l'application.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+
+def app_support_dir() -> Path:
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    d = Path(os.environ.get("TRANSCR8_HOME", base / APP_NAME))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def resources_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent.parent
+
+
+def models_dir() -> Path:
+    env = os.environ.get("TRANSCR8_MODELS")
+    return Path(env) if env else resources_dir() / "models"
+
+
+@dataclass
+class Settings:
+    # Audio
+    input_device: str = ""
+    input_channel: int = 0            # canal de la carte où arrive la sortie matrice
+    samplerate: int = 48000
+    output_dir: str = str(Path.home() / "Documents" / APP_NAME)
+    record_format: str = "WAV 24 bits"  # voir audio.encoder.FORMATS
+    stereo: bool = False
+    input_gain_db: float = 0.0
+    chain_highpass: bool = True
+    chain_leveler: bool = True
+    chain_compressor: bool = True
+    chain_limiter: bool = True
+    monitor_device: str = ""
+    monitor_enabled: bool = False
+    monitor_volume: float = 0.8
+    monitor_processed: bool = True
+    signal_loss_seconds: float = 8.0
+    signal_loss_dbfs: float = -60.0
+    # Transcription
+    language: str = "auto"            # auto (fr/en), fr, en
+    live_model: str = "whisper-large-v3-turbo"
+    final_model: str = "whisper-large-v3"
+    final_pass: bool = True
+    view_mode: str = "epure"          # verbatim | epure
+    active_lexicons: list[str] = field(default_factory=list)
+    unknown_label: str = "Question de la salle"
+    number_unknowns: bool = True
+    speaker_threshold: float = 0.45   # cosinus minimum pour reconnaître une voix enregistrée
+    cluster_threshold: float = 0.55   # cosinus minimum pour regrouper des voix inconnues
+    # Export
+    export_logo: str = ""
+    export_timestamps: bool = True
+    timecode_offset: float = 0.0
+    loudness_target: float = -16.0
+
+    @classmethod
+    def path(cls) -> Path:
+        return app_support_dir() / "settings.json"
+
+    @classmethod
+    def load(cls) -> "Settings":
+        p = cls.path()
+        s = cls()
+        if p.exists():
+            try:
+                data = json.loads(p.read_text("utf-8"))
+                for k, v in data.items():
+                    if hasattr(s, k):
+                        setattr(s, k, v)
+            except Exception:
+                pass
+        return s
+
+    def save(self) -> None:
+        self.path().write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), "utf-8")

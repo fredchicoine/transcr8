@@ -1,0 +1,214 @@
+import json
+
+import numpy as np
+import pytest
+
+from transcr8.asr import hallucination as hal
+from transcr8.asr.cleanup import clean_text, french_typography
+from transcr8.asr.vad import EnergyVAD, Segmenter
+from transcr8.audio import dsp
+from transcr8.audio.encoder import AudioWriter
+from transcr8.brain.enrollment import apply_spelling, name_from_filename, parse_transcript
+from transcr8.brain.store import Brain, VoiceRecord
+from transcr8.export.writers import EXPORTERS, ExportOptions, build, export
+from transcr8.session import STATE_RECORDING, Segment, Session, Speaker
+from transcr8.speakers.identifier import SpeakerIdentifier, Voice
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCR8_HOME", str(tmp_path / "home"))
+
+
+# ---------- nettoyage ----------
+@pytest.mark.parametrize("src,exp", [
+    ("Euh, je pense que, euh, c'est le le bon choix.", "Je pense que, c'est le bon choix."),
+    ("Thank you, um, my question is, uh, about dosage.", "Thank you, my question is, about dosage."),
+    ("Bon, euh je crois que oui.", "Bon, je crois que oui."),
+    ("On va, on va faire le point.", "On va faire le point."),
+    ("Um, so we, uh, we need to start.", "So we need to start."),
+    ("C'est très très important, non non.", "C'est très très important, non non."),
+    ("hum. Bonjour.", "Bonjour."),
+])
+def test_clean(src, exp):
+    assert clean_text(src) == exp
+
+
+def test_clean_keeps_meaning_words():
+    # « heureux » contient « heu » : ne doit pas être touché
+    assert clean_text("Je suis heureux d'être ici.") == "Je suis heureux d'être ici."
+    assert clean_text("Umberto a un parapluie.") == "Umberto a un parapluie."
+
+
+def test_typo():
+    assert french_typography("Vraiment?") == "Vraiment ?"
+    assert french_typography("Il est 10:30") == "Il est 10:30"
+
+
+# ---------- hallucinations ----------
+def test_phantoms_rejected():
+    assert hal.filter_segment("Sous-titres réalisés par la communauté d'Amara.org", -0.3, 0.1, 1.2)[0] is None
+    assert hal.filter_segment("Merci d'avoir regardé!", -0.3, 0.1, 1.2)[0] is None
+    assert hal.filter_segment("Bonjour à tous", -1.5, 0.9, 1.2)[0] is None
+    assert hal.filter_segment("Bonjour à tous", -0.2, 0.1, 1.2, speech_ratio=0.05)[0] is None
+    t, f = hal.filter_segment("Bonjour à tous", -0.2, 0.1, 1.2)
+    assert t == "Bonjour à tous" and not f
+    assert hal.filter_segment("Bonjour", -0.9, 0.1, 1.2)[1] is True
+
+
+def test_loops():
+    assert hal.collapse_loops("merci merci merci merci merci") == "merci merci"
+    assert hal.collapse_loops("on y va on y va on y va maintenant") == "on y va maintenant"
+
+
+# ---------- DSP ----------
+def test_chain_limits_and_levels():
+    sr = 48000
+    t = np.arange(sr) / sr
+    loud = (0.99 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    ch = dsp.RecordChain(sr)
+    out = np.concatenate([ch.process(loud[i:i + 1024]) for i in range(0, sr, 1024)])
+    assert np.max(np.abs(out)) <= dsp.db_to_lin(-1.0) + 1e-6
+    quiet = (0.01 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    lev = dsp.Leveler(sr)
+    for _ in range(8):
+        y = np.concatenate([lev.process(quiet[i:i + 1024]) for i in range(0, sr, 1024)])
+    assert dsp.rms_dbfs(y) > dsp.rms_dbfs(quiet) + 6
+
+
+def test_asr_chain_resamples():
+    x = np.zeros(4800, dtype=np.float32)
+    assert len(dsp.AsrChain(48000).process(x)) == 1600
+    assert abs(len(dsp.AsrChain(44100).process(np.zeros(4410, np.float32))) - 1600) <= 1
+
+
+def test_writers(tmp_path):
+    import soundfile as sf
+    x = (0.3 * np.sin(np.arange(48000) / 10)).astype(np.float32)
+    w = AudioWriter(tmp_path / "a", 48000, 2, "WAV 24 bits")
+    w.write(x)
+    w.flush()
+    # lisible avant même la fermeture (récupération après plantage)
+    assert sf.info(str(tmp_path / "a.wav")).frames == 48000
+    w.close()
+    m = AudioWriter(tmp_path / "b", 48000, 1, "MP3 192 kbps")
+    m.write(x)
+    m.close()
+    assert (tmp_path / "b.mp3").stat().st_size > 1000
+
+
+# ---------- VAD ----------
+def test_segmenter_cuts_on_silence():
+    sr = 16000
+    tone = (0.3 * np.sin(np.arange(sr * 2) * 0.2)).astype(np.float32)
+    sil = np.zeros(sr, dtype=np.float32)
+    audio = np.concatenate([sil, tone, sil, tone, sil])
+    seg = Segmenter(EnergyVAD())
+    utts = []
+    for i in range(0, len(audio), 1600):
+        utts += seg.feed(audio[i:i + 1600])
+    utts += seg.flush()
+    assert len(utts) == 2
+    assert abs(utts[0].start - 1.0) < 0.4 and abs(utts[1].start - 4.0) < 0.4
+
+
+# ---------- session ----------
+def test_session_roundtrip_and_recovery(tmp_path):
+    s = Session(tmp_path / "s1", "Colloque", "CHUM")
+    s.add_speaker(Speaker("a", "Dre Julie Bélanger", "cardiologue", "CHUM"))
+    s.add_segment(Segment(0, 2, "Euh, bonjour.", "a", "fr"))
+    s.add_marker(3, "Début période de questions")
+    s.state = STATE_RECORDING
+    s.save(force=True)
+    assert Session.find_interrupted(tmp_path) == [tmp_path / "s1"]
+    r = Session.load(tmp_path / "s1")
+    assert r.segments[0].display("epure") == "Bonjour."
+    assert r.segments[0].display("verbatim") == "Euh, bonjour."
+    assert len(r.timeline()) == 2
+
+
+def test_merge_speakers(tmp_path):
+    s = Session(tmp_path / "s")
+    s.add_speaker(Speaker("x", "A"))
+    s.add_speaker(Speaker("y", "B"))
+    s.add_segment(Segment(0, 1, "a", "x"))
+    s.add_segment(Segment(1, 2, "b", "y"))
+    s.merge_speakers("x", "y")
+    assert {g.speaker for g in s.segments} == {"x"} and "y" not in s.speakers
+
+
+# ---------- identification ----------
+def _vec(seed):
+    v = np.random.default_rng(seed).normal(size=192).astype(np.float32)
+    return v / np.linalg.norm(v)
+
+
+def test_identifier(tmp_path):
+    s = Session(tmp_path / "s")
+    julie = _vec(1)
+    ident = SpeakerIdentifier(s, [Voice("v1", julie, "Julie Bélanger", "cardiologue")])
+    noisy = julie + 0.3 * _vec(9)
+    assert ident.identify(noisy, 3.0) == "voix_v1"
+    assert s.speakers["voix_v1"].name == "Julie Bélanger"
+    q1 = ident.identify(_vec(2), 3.0)
+    assert s.speakers[q1].name == "Question de la salle 1"
+    assert ident.identify(_vec(2) + 0.2 * _vec(7), 3.0) == q1     # même voix inconnue
+    q2 = ident.identify(_vec(3), 3.0)
+    assert s.speakers[q2].name == "Question de la salle 2"
+    assert ident.identify(_vec(50), 0.6) == q2                     # trop court : intervenant précédent
+    ident.save(tmp_path / "s")
+    other = SpeakerIdentifier(s)
+    other.load(tmp_path / "s")
+    assert len(other.clusters) == 3
+
+
+# ---------- cerveau ----------
+def test_brain(tmp_path):
+    b = Brain(tmp_path / "brain")
+    b.learn("zarelto", "Xarelto")
+    assert b.apply_corrections("On prescrit du Zarelto ce matin.") == "On prescrit du Xarelto ce matin."
+    rec = b.add_voice(VoiceRecord("", "Julie Bélanger", consent=True, expires="2000-01-01"), _vec(1))
+    assert "Bélanger" in b.terms_for([])
+    assert b.active_voices() == []          # expirée
+    assert b.purge_expired() == ["Julie Bélanger"]
+    assert not list((tmp_path / "brain" / "voix").glob(f"{rec.id}.*"))
+    lex = tmp_path / "lex.txt"
+    lex.write_text("# médical\nXarelto\nfibrillation auriculaire\n", "utf-8")
+    assert b.import_lexicon("Médical", lex) == 2
+    assert Brain(tmp_path / "brain").lexicons["Médical"] == ["Xarelto", "fibrillation auriculaire"]
+
+
+# ---------- enregistrement standardisé ----------
+def test_parse_enrollment():
+    t = ("Je m'appelle Julie Belanger, j'épelle : B, E, L, A, N, G, E, R. Je suis cardiologue chez CHUM. "
+         "J'accepte que ma voix soit utilisée pour m'identifier dans les transcriptions. Ce matin...")
+    info = parse_transcript(t)
+    assert info["name"] == "Julie Belanger"
+    assert info["spelled"] == "BELANGER"
+    assert info["role"] == "cardiologue" and info["organization"] == "CHUM"
+    assert info["consent"]
+    assert apply_spelling("Julie Bélanger", "BELANGER") == "Julie Bélanger"
+    assert apply_spelling("Julie Blanger", "BELANGER") == "Julie Belanger"
+    assert name_from_filename("BELANGER_Julie.m4a") == "Julie BELANGER"
+
+
+# ---------- exports ----------
+def test_exports(tmp_path):
+    s = Session(tmp_path / "s", "Colloque cardio", "CHUM", "Montréal")
+    s.add_speaker(Speaker("a", "Dre Julie Bélanger", "cardiologue", "CHUM"))
+    s.add_speaker(Speaker("salle1", "Question de la salle 1", is_unknown=True))
+    s.add_segment(Segment(0, 2, "Euh, bonjour à tous.", "a", "fr"))
+    s.add_segment(Segment(2.5, 5, "On commence?", "a", "fr", flagged=True))
+    s.add_marker(6, "Début période de questions")
+    s.add_segment(Segment(7, 9, "Um, my question is about dosage.", "salle1", "en"))
+    blocks = build(s, ExportOptions())
+    assert len(blocks) == 3 and "cardiologue" in blocks[0].speaker
+    for kind in EXPORTERS:
+        p = export(s, kind, tmp_path / "out", ExportOptions(highlight_uncertain=True))
+        assert p.stat().st_size > 50
+    txt = (tmp_path / "out.txt").read_text("utf-8")
+    assert "Bonjour à tous. On commence" in txt and "Euh" not in txt
+    assert "Début période de questions" in txt
+    srt = (tmp_path / "out.srt").read_text("utf-8")
+    assert "00:00:07,000 --> 00:00:09,000" in srt
+    assert json.loads((tmp_path / "out.json").read_text("utf-8"))["title"] == "Colloque cardio"

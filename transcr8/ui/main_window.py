@@ -1,0 +1,888 @@
+"""Fenêtre principale de Transcr8."""
+from __future__ import annotations
+
+import html
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+                               QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
+                               QSlider, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
+
+from transcr8 import APP_NAME, __version__
+from transcr8.audio import devices
+from transcr8.audio.encoder import FORMATS, bytes_per_second
+from transcr8.brain.store import Brain, VoiceRecord
+from transcr8.config import Settings
+from transcr8.export.writers import ExportOptions, export, tc
+from transcr8.session import STATE_FINAL, STATE_RECORDING, STATE_STOPPED, Session, new_session_dir
+from transcr8.speakers.identifier import SpeakerIdentifier, Voice
+from transcr8.system.mac import SleepGuard, free_bytes
+from transcr8.ui.dialogs import (CorrectionsDialog, EnrollmentReviewDialog, ExportDialog,
+                                 LexiconDialog, NewSessionDialog, RecordEnrollmentDialog,
+                                 SegmentDialog, SpeakerDialog, VoicesDialog)
+from transcr8.ui.widgets import Led, VuMeter
+
+MARKERS = [("F1", "Début période de questions"), ("F2", "Fin période de questions"),
+           ("F3", "Pause"), ("F4", "Reprise"), ("F5", "Conférencier suivant")]
+SPEAKER_COLORS = ["#ff8a65", "#4fc3f7", "#aed581", "#ffd54f", "#ba68c8", "#4db6ac", "#f06292", "#90a4ae"]
+
+
+class Bridge(QObject):
+    """Passe les événements des fils de travail vers l'interface."""
+    segment = Signal(object)
+    status = Signal(str)
+    signal_lost = Signal(bool)
+    progress = Signal(float)
+    final_done = Signal(object)
+    models_ready = Signal(str)
+    enrollment = Signal(object, str)
+    stopped = Signal()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.s = Settings.load()
+        self.brain = Brain()
+        self.bridge = Bridge()
+        self.session: Session | None = None
+        self.ident: SpeakerIdentifier | None = None
+        self.live = None
+        self.live_backend = None
+        self.final_backend = None
+        self.engine = None
+        self.sleep = SleepGuard()
+        self._colors: dict[str, str] = {}
+        self._alarm_on = False
+        self._cancel_final = False
+
+        from transcr8.audio.engine import AudioEngine
+        self.engine = AudioEngine(self.s)
+        self.engine.on_signal_lost = self.bridge.signal_lost.emit
+
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.resize(1440, 900)
+        self._build_ui()
+        self._build_menu()
+        self._connect()
+        self._load_models_async()
+        self._restart_input()
+        QTimer.singleShot(400, self._check_recovery)
+        gone = self.brain.purge_expired()
+        if gone:
+            self.status(f"Voix expirées supprimées : {', '.join(gone)}")
+
+    # ================= Interface =================
+    def _build_ui(self):
+        root = QSplitter(Qt.Horizontal)
+        self.setCentralWidget(root)
+        root.addWidget(self._left_panel())
+        center = QWidget()
+        cv = QVBoxLayout(center)
+        top = QHBoxLayout()
+        self.session_lbl = QLabel("Aucune session")
+        self.session_lbl.setStyleSheet("font-size:17px; font-weight:700;")
+        top.addWidget(self.session_lbl, 1)
+        self.mode = QComboBox()
+        self.mode.addItem("Affichage épuré", "epure")
+        self.mode.addItem("Affichage verbatim", "verbatim")
+        self.mode.setCurrentIndex(0 if self.s.view_mode == "epure" else 1)
+        top.addWidget(self.mode)
+        self.autoscroll = QCheckBox("Défilement auto")
+        self.autoscroll.setChecked(True)
+        top.addWidget(self.autoscroll)
+        cv.addLayout(top)
+        self.alarm = QLabel("", objectName="alarm")
+        self.alarm.setVisible(False)
+        cv.addWidget(self.alarm)
+        self.view = QTextBrowser()
+        self.view.setOpenLinks(False)
+        self.view.setPlaceholderText("Le texte apparaîtra ici pendant la session.")
+        cv.addWidget(self.view, 1)
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        cv.addWidget(self.progress)
+        root.addWidget(center)
+        root.addWidget(self._right_panel())
+        root.setSizes([330, 820, 290])
+
+    def _left_panel(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        # --- entrée
+        g = QGroupBox("Entrée")
+        f = QVBoxLayout(g)
+        self.dev = QComboBox()
+        self.chan = QComboBox()
+        self.sr = QComboBox()
+        for r in (44100, 48000, 96000):
+            self.sr.addItem(f"{r / 1000:g} kHz", r)
+        self.sr.setCurrentIndex(max(0, self.sr.findData(self.s.samplerate)))
+        f.addWidget(QLabel("Carte de son"))
+        f.addWidget(self.dev)
+        row = QHBoxLayout()
+        row.addWidget(self.chan, 2)
+        row.addWidget(self.sr, 1)
+        f.addLayout(row)
+        self.gain = QSlider(Qt.Horizontal)
+        self.gain.setRange(-24, 24)
+        self.gain.setValue(int(self.s.input_gain_db))
+        self.gain_lbl = QLabel()
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Gain"))
+        row.addWidget(self.gain, 1)
+        row.addWidget(self.gain_lbl)
+        f.addLayout(row)
+        self.vu_raw = VuMeter("Entrée")
+        self.vu_out = VuMeter("Traité")
+        self.clip = Led()
+        row = QHBoxLayout()
+        row.addWidget(self.vu_raw, 1)
+        row.addWidget(self.clip)
+        f.addLayout(row)
+        f.addWidget(self.vu_out)
+        v.addWidget(g)
+        # --- traitement
+        g = QGroupBox("Traitement du fichier enregistré")
+        f = QVBoxLayout(g)
+        self.c_hp = QCheckBox("Passe-haut 80 Hz")
+        self.c_lev = QCheckBox("Leveler (égalise forts et faibles)")
+        self.c_comp = QCheckBox("Compresseur doux")
+        self.c_lim = QCheckBox("Limiteur −1 dBFS")
+        for c, val in ((self.c_hp, self.s.chain_highpass), (self.c_lev, self.s.chain_leveler),
+                       (self.c_comp, self.s.chain_compressor), (self.c_lim, self.s.chain_limiter)):
+            c.setChecked(val)
+            f.addWidget(c)
+        f.addWidget(QLabel("La transcription reçoit un son peu traité (meilleure reconnaissance).",
+                           objectName="muted", wordWrap=True))
+        v.addWidget(g)
+        # --- enregistrement
+        g = QGroupBox("Enregistrement")
+        f = QVBoxLayout(g)
+        self.fmt = QComboBox()
+        self.fmt.addItems(list(FORMATS))
+        self.fmt.setCurrentText(self.s.record_format)
+        self.stereo = QComboBox()
+        self.stereo.addItems(["Mono", "Stéréo"])
+        self.stereo.setCurrentIndex(1 if self.s.stereo else 0)
+        row = QHBoxLayout()
+        row.addWidget(self.fmt, 2)
+        row.addWidget(self.stereo, 1)
+        f.addLayout(row)
+        self.folder_btn = QPushButton()
+        self._update_folder_btn()
+        f.addWidget(self.folder_btn)
+        f.addWidget(QLabel("+ copie WAV brute de sécurité, toujours.", objectName="muted"))
+        self.disk_lbl = QLabel("", objectName="muted")
+        f.addWidget(self.disk_lbl)
+        v.addWidget(g)
+        # --- écoute
+        g = QGroupBox("Écoute")
+        f = QVBoxLayout(g)
+        self.mon_dev = QComboBox()
+        f.addWidget(self.mon_dev)
+        row = QHBoxLayout()
+        self.mon_on = QCheckBox("Écouter")
+        self.mon_on.setChecked(self.s.monitor_enabled)
+        self.mon_proc = QCheckBox("Son traité")
+        self.mon_proc.setChecked(self.s.monitor_processed)
+        self.mon_vol = QSlider(Qt.Horizontal)
+        self.mon_vol.setRange(0, 100)
+        self.mon_vol.setValue(int(self.s.monitor_volume * 100))
+        row.addWidget(self.mon_on)
+        row.addWidget(self.mon_proc)
+        row.addWidget(self.mon_vol, 1)
+        f.addLayout(row)
+        v.addWidget(g)
+        # --- transport
+        self.time_lbl = QLabel("00:00:00", objectName="time")
+        self.time_lbl.setAlignment(Qt.AlignCenter)
+        v.addWidget(self.time_lbl)
+        self.rec = QPushButton("●  ENREGISTRER", objectName="rec")
+        self.rec.setCheckable(True)
+        v.addWidget(self.rec)
+        self.lag_lbl = QLabel("", objectName="muted")
+        v.addWidget(self.lag_lbl)
+        v.addStretch(1)
+        self._fill_devices()
+        return w
+
+    def _right_panel(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        g = QGroupBox("Intervenants")
+        f = QVBoxLayout(g)
+        self.spk_list = QListWidget()
+        f.addWidget(self.spk_list)
+        row = QHBoxLayout()
+        self.b_rename = QPushButton("Nommer…")
+        self.b_merge = QPushButton("Fusionner…")
+        row.addWidget(self.b_rename)
+        row.addWidget(self.b_merge)
+        f.addLayout(row)
+        f.addWidget(QLabel("Double-clic sur un nom pour le renommer. Tout le script suit.",
+                           objectName="muted", wordWrap=True))
+        v.addWidget(g, 2)
+        g = QGroupBox("Marqueurs")
+        f = QVBoxLayout(g)
+        for key, label in MARKERS:
+            b = QPushButton(f"{key}   {label}", objectName="marker")
+            b.clicked.connect(lambda _=False, lb=label: self.add_marker(lb))
+            QShortcut(QKeySequence(key), self, activated=lambda lb=label: self.add_marker(lb))
+            f.addWidget(b)
+        b = QPushButton("F6   Note libre…", objectName="marker")
+        b.clicked.connect(self.add_note)
+        QShortcut(QKeySequence("F6"), self, activated=self.add_note)
+        f.addWidget(b)
+        v.addWidget(g)
+        g = QGroupBox("Session")
+        f = QVBoxLayout(g)
+        self.b_final = QPushButton("Relancer la passe finale")
+        self.b_export = QPushButton("Exporter…")
+        self.b_export.setStyleSheet("font-weight:700;")
+        f.addWidget(self.b_final)
+        f.addWidget(self.b_export)
+        v.addWidget(g)
+        return w
+
+    def _build_menu(self):
+        mb = self.menuBar()
+        m = mb.addMenu("Fichier")
+        for text, fn, sc in (("Nouvelle session…", self.new_session, "Ctrl+N"),
+                             ("Ouvrir une session…", self.open_session, "Ctrl+O"),
+                             ("Exporter…", self.export_dialog, "Ctrl+E"),
+                             ("Ouvrir le dossier de la session", self.reveal, None)):
+            a = QAction(text, self)
+            if sc:
+                a.setShortcut(sc)
+            a.triggered.connect(fn)
+            m.addAction(a)
+        m = mb.addMenu("Cerveau")
+        for text, fn in (("Importer des enregistrements d'intervenants…", self.import_enrollments),
+                         ("Enregistrer un intervenant au micro…", self.record_enrollment),
+                         ("Voix enregistrées…", lambda: VoicesDialog(self.brain, self).exec()),
+                         ("Lexiques…", lambda: LexiconDialog(self.brain, self).exec()),
+                         ("Corrections apprises…", lambda: CorrectionsDialog(self.brain, self).exec())):
+            a = QAction(text, self)
+            a.triggered.connect(fn)
+            m.addAction(a)
+        m = mb.addMenu("Aide")
+        a = QAction("Fiche d'instructions pour les conférenciers (PDF)…", self)
+        a.triggered.connect(self.export_fiche)
+        m.addAction(a)
+
+    def _connect(self):
+        b = self.bridge
+        b.segment.connect(self._on_segment)
+        b.status.connect(self.status)
+        b.signal_lost.connect(self._on_signal_lost)
+        b.progress.connect(lambda p: self.progress.setValue(int(p * 100)))
+        b.final_done.connect(self._on_final_done)
+        b.models_ready.connect(self.status)
+        b.enrollment.connect(self._review_enrollment)
+        b.stopped.connect(self._after_stop)
+        self.rec.toggled.connect(self._toggle_rec)
+        self.dev.currentIndexChanged.connect(self._on_device)
+        self.chan.currentIndexChanged.connect(self._restart_input)
+        self.sr.currentIndexChanged.connect(self._restart_input)
+        self.gain.valueChanged.connect(self._on_gain)
+        self._on_gain(self.gain.value())
+        for c in (self.c_hp, self.c_lev, self.c_comp, self.c_lim):
+            c.toggled.connect(self._on_chain)
+        self.fmt.currentTextChanged.connect(self._save_rec_settings)
+        self.stereo.currentIndexChanged.connect(self._save_rec_settings)
+        self.folder_btn.clicked.connect(self._choose_folder)
+        self.mon_on.toggled.connect(self._on_monitor)
+        self.mon_dev.currentIndexChanged.connect(lambda: self._on_monitor(self.mon_on.isChecked()))
+        self.mon_proc.toggled.connect(lambda v: setattr(self.s, "monitor_processed", v))
+        self.mon_vol.valueChanged.connect(lambda v: setattr(self.s, "monitor_volume", v / 100))
+        self.mode.currentIndexChanged.connect(self._on_mode)
+        self.view.anchorClicked.connect(self._on_anchor)
+        self.spk_list.itemDoubleClicked.connect(lambda it: self.rename_speaker(it.data(Qt.UserRole)))
+        self.b_rename.clicked.connect(lambda: self.spk_list.currentItem() and
+                                      self.rename_speaker(self.spk_list.currentItem().data(Qt.UserRole)))
+        self.b_merge.clicked.connect(self.merge_speakers)
+        self.b_final.clicked.connect(self.run_final_pass)
+        self.b_export.clicked.connect(self.export_dialog)
+        self._ui_timer = QTimer(self, interval=50, timeout=self._tick)
+        self._ui_timer.start()
+        self._slow_timer = QTimer(self, interval=2000, timeout=self._slow_tick)
+        self._slow_timer.start()
+
+    # ================= Modèles =================
+    def _load_models_async(self):
+        def load():
+            from transcr8.asr.whisper_backend import make_backend
+            from transcr8.speakers.embedder import get_embedder
+            try:
+                self.bridge.status.emit("Chargement des modèles…")
+                self.live_backend = make_backend(self.s.live_model)
+                get_embedder()
+                self.bridge.models_ready.emit("Modèles prêts — tout fonctionne en local.")
+            except Exception as e:
+                self.bridge.status.emit(f"Modèles introuvables : {e}")
+        threading.Thread(target=load, daemon=True).start()
+
+    def _final(self):
+        if self.final_backend is None:
+            from transcr8.asr.whisper_backend import make_backend
+            self.final_backend = make_backend(self.s.final_model)
+        return self.final_backend
+
+    # ================= Audio =================
+    def _fill_devices(self):
+        self.dev.blockSignals(True)
+        self.dev.clear()
+        for d in devices.input_devices():
+            self.dev.addItem(f"{d.name}  ({d.inputs} entrées)", d.name)
+        i = self.dev.findData(self.s.input_device)
+        self.dev.setCurrentIndex(max(0, i))
+        self.dev.blockSignals(False)
+        self._fill_channels()
+        self.mon_dev.blockSignals(True)
+        self.mon_dev.clear()
+        for d in devices.output_devices():
+            self.mon_dev.addItem(d.name, d.name)
+        self.mon_dev.setCurrentIndex(max(0, self.mon_dev.findData(self.s.monitor_device)))
+        self.mon_dev.blockSignals(False)
+
+    def _fill_channels(self):
+        d = devices.find(self.dev.currentData() or "", True)
+        self.chan.blockSignals(True)
+        self.chan.clear()
+        for i in range(d.inputs if d else 1):
+            self.chan.addItem(f"Canal {i + 1}", i)
+        self.chan.setCurrentIndex(min(self.s.input_channel, max(0, self.chan.count() - 1)))
+        self.chan.blockSignals(False)
+
+    def _on_device(self):
+        self._fill_channels()
+        self._restart_input()
+
+    def _restart_input(self):
+        if self.engine.recording:
+            return
+        self.s.input_device = self.dev.currentData() or ""
+        self.s.input_channel = self.chan.currentData() or 0
+        self.s.samplerate = self.sr.currentData() or 48000
+        self.s.save()
+        try:
+            self.engine.start()
+            self.status(f"Entrée : {self.s.input_device} — canal {self.s.input_channel + 1}")
+        except Exception as e:
+            self.status(f"Entrée audio indisponible : {e}")
+
+    def _on_gain(self, v):
+        self.s.input_gain_db = float(v)
+        self.gain_lbl.setText(f"{v:+d} dB")
+
+    def _on_chain(self):
+        from transcr8.audio.dsp import RecordChain
+        self.s.chain_highpass, self.s.chain_leveler = self.c_hp.isChecked(), self.c_lev.isChecked()
+        self.s.chain_compressor, self.s.chain_limiter = self.c_comp.isChecked(), self.c_lim.isChecked()
+        self.engine.rec_chain = RecordChain(self.engine.sr, self.s.chain_highpass, self.s.chain_leveler,
+                                            self.s.chain_compressor, self.s.chain_limiter)
+        self.s.save()
+
+    def _on_monitor(self, on: bool):
+        self.s.monitor_device = self.mon_dev.currentData() or ""
+        try:
+            self.engine.set_monitor(on)
+        except Exception as e:
+            self.status(f"Écoute impossible : {e}")
+        self.s.save()
+
+    def _save_rec_settings(self):
+        self.s.record_format = self.fmt.currentText()
+        self.s.stereo = self.stereo.currentIndex() == 1
+        self.s.save()
+
+    def _update_folder_btn(self):
+        p = Path(self.s.output_dir)
+        self.folder_btn.setText("📁  " + (p.name or str(p)))
+        self.folder_btn.setToolTip(str(p))
+
+    def _choose_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Dossier des sessions", self.s.output_dir)
+        if d:
+            self.s.output_dir = d
+            self.s.save()
+            self._update_folder_btn()
+
+    def _tick(self):
+        m = self.engine.meter
+        self.vu_raw.set_levels(m.raw_rms, m.raw_peak)
+        self.vu_out.set_levels(m.out_rms, m.out_peak)
+        self.clip.set(m.clip)
+        if self.engine.recording:
+            self.time_lbl.setText(tc(self.engine.elapsed))
+
+    def _slow_tick(self):
+        try:
+            bps = bytes_per_second(self.s.record_format, self.s.samplerate, 2 if self.s.stereo else 1) \
+                + bytes_per_second("WAV 24 bits", self.s.samplerate, 1)
+            hours = free_bytes(Path(self.s.output_dir)) / bps / 3600
+            self.disk_lbl.setText(f"Espace disque : environ {hours:.0f} h d'enregistrement")
+            self.disk_lbl.setStyleSheet("color:#ff6b5a;" if hours < 2 else "")
+        except Exception:
+            pass
+        if self.live is not None and self.engine.recording:
+            self.lag_lbl.setText(f"Délai de transcription : {self.live.lag:.1f} s")
+        if self.session is not None and self.ident is not None and self.engine.recording:
+            self.ident.save(self.session.dir)
+        if self._alarm_on:
+            QApplication.beep()
+
+    def _on_signal_lost(self, lost: bool):
+        self._alarm_on = lost
+        self.alarm.setText("⚠  PERTE DE SIGNAL — aucun son ne provient de la matrice" if lost else "")
+        self.alarm.setVisible(lost)
+        if lost and self.session:
+            self.session.add_marker(self.engine.elapsed, "⚠ Perte de signal")
+            self.render()
+
+    # ================= Session =================
+    def new_session(self) -> bool:
+        if self.engine.recording:
+            return False
+        dlg = NewSessionDialog(sorted(self.brain.lexicons), self.s.active_lexicons, self.s.language, self)
+        if not dlg.exec():
+            return False
+        v = dlg.values()
+        self.s.language, self.s.active_lexicons = v["language"], v["lexicons"]
+        self.s.save()
+        d = new_session_dir(Path(self.s.output_dir), v["title"])
+        self.session = Session(d, v["title"], v["client"], v["place"])
+        self.session.language, self.session.lexicons = v["language"], v["lexicons"]
+        self.session.save(force=True)
+        self._make_identifier()
+        self._colors.clear()
+        self.render()
+        return True
+
+    def _make_identifier(self):
+        voices = [Voice(r.id, e, r.name, r.role, r.organization) for r, e in self.brain.active_voices()]
+        self.ident = SpeakerIdentifier(self.session, voices, self.s.speaker_threshold, self.s.cluster_threshold,
+                                       self.s.unknown_label, self.s.number_unknowns)
+        self.ident.load(self.session.dir)
+
+    def open_session(self, path: str | None = None):
+        if self.engine.recording:
+            return
+        d = path or QFileDialog.getExistingDirectory(self, "Ouvrir une session", self.s.output_dir)
+        if not d:
+            return
+        try:
+            self.session = Session.load(Path(d))
+        except Exception as e:
+            QMessageBox.critical(self, "Ouverture impossible", str(e))
+            return
+        self._make_identifier()
+        self._colors.clear()
+        self.render()
+
+    def _check_recovery(self):
+        for d in Session.find_interrupted(Path(self.s.output_dir)):
+            r = QMessageBox.question(
+                self, "Session interrompue",
+                f"La session « {d.name} » a été interrompue (plantage ou panne).\n\n"
+                "L'audio et le texte ont été sauvegardés en continu. Voulez-vous la récupérer ?")
+            if r == QMessageBox.Yes:
+                self.open_session(str(d))
+                self.session.state = STATE_STOPPED
+                self.session.save(force=True)
+                if (d / "audio_brut.wav").exists() and QMessageBox.question(
+                        self, "Passe finale", "Lancer la passe finale sur l'audio récupéré ?") == QMessageBox.Yes:
+                    self.run_final_pass()
+                return
+            s = Session.load(d)
+            s.state = STATE_STOPPED
+            s.save(force=True)
+
+    def _toggle_rec(self, on: bool):
+        if on:
+            if not self._start_recording():
+                self.rec.blockSignals(True)
+                self.rec.setChecked(False)
+                self.rec.blockSignals(False)
+        else:
+            if QMessageBox.question(self, "Arrêter", "Arrêter l'enregistrement ?") != QMessageBox.Yes:
+                self.rec.blockSignals(True)
+                self.rec.setChecked(True)
+                self.rec.blockSignals(False)
+                return
+            self._stop_recording()
+
+    def _start_recording(self) -> bool:
+        if self.live_backend is None:
+            QMessageBox.warning(self, "Modèles", "Les modèles de transcription ne sont pas encore chargés.")
+            return False
+        if self._in_stream_missing():
+            QMessageBox.warning(self, "Entrée audio", "Aucune entrée audio active. Vérifiez la carte de son.")
+            return False
+        if self.session is None or self.session.segments or self.session.state != STATE_STOPPED:
+            if not self.new_session():
+                return False
+        from transcr8.pipeline import LiveTranscriber
+        self.session.state = STATE_RECORDING
+        self.session.save(force=True)
+        self.live = LiveTranscriber(self.session, self.ident, self.live_backend, self.brain, self.s,
+                                    self.bridge.segment.emit, self.bridge.status.emit)
+        self.live.start()
+        self.engine.asr_sink = self.live.feed
+        self.engine.start_recording(self.session.dir)
+        self.sleep.start()
+        self.rec.setText("■  ARRÊTER")
+        for w in (self.dev, self.chan, self.sr, self.fmt, self.stereo, self.folder_btn):
+            w.setEnabled(False)
+        self.status("Enregistrement en cours — sauvegarde continue active.")
+        return True
+
+    def _in_stream_missing(self) -> bool:
+        return self.engine._in_stream is None
+
+    def _stop_recording(self):
+        self.engine.stop_recording()
+        self.engine.asr_sink = None
+        self.sleep.stop()
+        self.rec.setText("●  ENREGISTRER")
+        self.rec.setEnabled(False)
+        self.status("Fin de la transcription en direct…")
+
+        def finish():
+            self.live.stop(wait=True)
+            self.bridge.stopped.emit()
+        threading.Thread(target=finish, daemon=True).start()
+
+    def _after_stop(self):
+        self.rec.setEnabled(True)
+        for w in (self.dev, self.chan, self.sr, self.fmt, self.stereo, self.folder_btn):
+            w.setEnabled(True)
+        self.session.duration = max(self.session.duration, self.engine.elapsed)
+        self.session.state = STATE_STOPPED
+        self.session.save(force=True)
+        self.ident.save(self.session.dir)
+        self.live = None
+        self.status("Enregistrement terminé.")
+        if self.s.final_pass:
+            self.run_final_pass()
+
+    def run_final_pass(self):
+        if self.session is None or self.engine.recording:
+            return
+        src = self.session.dir / "audio_brut.wav"
+        if not src.exists():
+            QMessageBox.warning(self, "Passe finale", "Aucun enregistrement brut dans cette session.")
+            return
+        if any(s.edited for s in self.session.segments) and QMessageBox.question(
+                self, "Passe finale",
+                "La passe finale remplace le texte en direct, y compris vos modifications manuelles.\n"
+                "Les corrections apprises par le cerveau seront réappliquées. Continuer ?") != QMessageBox.Yes:
+            return
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.b_final.setEnabled(False)
+        self._cancel_final = False
+        self.status("Passe finale en cours (modèle le plus précis)…")
+        sess, ident = self.session, self.ident
+
+        def work():
+            from transcr8.pipeline import final_pass
+            try:
+                segs = final_pass(sess, src, ident, self._final(), self.brain, sess.language,
+                                  self.bridge.progress.emit, lambda: self._cancel_final)
+                self.bridge.final_done.emit((sess, segs, None))
+            except Exception as e:
+                self.bridge.final_done.emit((sess, None, e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_final_done(self, payload):
+        sess, segs, err = payload
+        self.progress.setVisible(False)
+        self.b_final.setEnabled(True)
+        if err is not None:
+            self.status(f"Passe finale interrompue : {err}")
+            return
+        sess.replace_segments(segs)
+        sess.state = STATE_FINAL
+        sess.save(force=True)
+        if self.ident:
+            self.ident.save(sess.dir)
+        n = sum(1 for s in segs if s.flagged)
+        self.status(f"Passe finale terminée — {len(segs)} passages, {n} à vérifier (surlignés).")
+        if sess is self.session:
+            self.render()
+
+    # ================= Transcription affichée =================
+    def _color(self, sid: str) -> str:
+        if sid not in self._colors:
+            self._colors[sid] = SPEAKER_COLORS[len(self._colors) % len(SPEAKER_COLORS)]
+        return self._colors[sid]
+
+    def _seg_html(self, seg, show_speaker: bool) -> str:
+        mode = self.mode.currentData()
+        txt = html.escape(seg.display(mode))
+        if seg.flagged:
+            txt = f'<span style="background:#5a4a12;">{txt}</span>'
+        out = ""
+        if show_speaker:
+            sp = self.session.speaker(seg.speaker)
+            name = html.escape(sp.name if sp else "?")
+            out += (f'<p style="margin-top:14px; margin-bottom:2px;">'
+                    f'<a href="spk:{seg.speaker}" style="color:{self._color(seg.speaker)}; '
+                    f'font-weight:700; text-decoration:none;">{name}</a>'
+                    f'&nbsp;&nbsp;<span style="color:#6b7280; font-size:12px;">{tc(seg.start)}</span></p>')
+        out += (f'<a href="seg:{seg.id}" style="color:#e8eaed; text-decoration:none;">{txt}</a> ')
+        return out
+
+    def render(self):
+        if self.session is None:
+            self.view.clear()
+            self.session_lbl.setText("Aucune session")
+            return
+        s = self.session
+        self.session_lbl.setText(s.title + (f" — {s.client}" if s.client else ""))
+        parts, last = [], None
+        for item in s.timeline():
+            if hasattr(item, "label") and not hasattr(item, "text"):
+                parts.append(f'<p style="color:#8a919e; text-align:center; font-style:italic;">'
+                             f'— {html.escape(item.label)} · {tc(item.time)} —</p>')
+                last = None
+                continue
+            parts.append(self._seg_html(item, item.speaker != last))
+            last = item.speaker
+        self._last_speaker = last
+        sb = self.view.verticalScrollBar()
+        pos = sb.value()
+        self.view.setHtml("".join(parts))
+        if self.autoscroll.isChecked():
+            sb.setValue(sb.maximum())
+        else:
+            sb.setValue(pos)
+        self._refresh_speakers()
+
+    def _on_segment(self, seg):
+        if seg not in self.session.segments:
+            return
+        cur = self.view.textCursor()
+        cur.movePosition(cur.MoveOperation.End)
+        cur.insertHtml(self._seg_html(seg, seg.speaker != getattr(self, "_last_speaker", None)))
+        self._last_speaker = seg.speaker
+        if self.autoscroll.isChecked():
+            self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
+        self._refresh_speakers()
+
+    def _refresh_speakers(self):
+        cur = self.spk_list.currentItem().data(Qt.UserRole) if self.spk_list.currentItem() else None
+        self.spk_list.clear()
+        if not self.session:
+            return
+        counts: dict[str, float] = {}
+        for s in self.session.segments:
+            counts[s.speaker] = counts.get(s.speaker, 0) + (s.end - s.start)
+        for sp in self.session.speakers.values():
+            if sp.id not in counts:
+                continue
+            tag = " ★" if sp.voice_id else ""
+            m, sec = divmod(int(counts[sp.id]), 60)
+            it = QListWidgetItem(f"{sp.name}{tag}   ·  {m}:{sec:02d}")
+            it.setData(Qt.UserRole, sp.id)
+            it.setForeground(Qt.white)
+            it.setToolTip("Voix reconnue par le cerveau" if sp.voice_id else "Voix de la session")
+            self.spk_list.addItem(it)
+            if sp.id == cur:
+                self.spk_list.setCurrentItem(it)
+
+    def _on_mode(self):
+        self.s.view_mode = self.mode.currentData()
+        self.s.save()
+        self.render()
+
+    def _on_anchor(self, url: QUrl):
+        kind, _, ident = url.toString().partition(":")
+        if kind == "spk":
+            self.rename_speaker(ident)
+        elif kind == "seg":
+            self.edit_segment(ident)
+
+    def edit_segment(self, sid: str):
+        seg = self.session.find_segment(sid)
+        if seg is None:
+            return
+        dlg = SegmentDialog(seg, list(self.session.speakers.values()), self)
+        if not dlg.exec():
+            return
+        v = dlg.values()
+        wrong, right = v["learn"]
+        if wrong and right:
+            self.brain.learn(wrong, right)
+            for s in self.session.segments:
+                s.text = self.brain.apply_corrections(s.text)
+        if v["text"] != seg.text:
+            seg.text, seg.edited = v["text"], True
+        if v["speaker"] and v["speaker"] != seg.speaker:
+            seg.speaker = v["speaker"]
+        seg.flagged = False
+        self.session.save(force=True)
+        self.render()
+
+    def rename_speaker(self, sid: str):
+        sp = self.session.speaker(sid) if self.session else None
+        if sp is None:
+            return
+        centroid = self.ident.centroid(sid) if self.ident else None
+        dlg = SpeakerDialog(sp, centroid is not None, self)
+        if not dlg.exec():
+            return
+        self.session.rename_speaker(sid, dlg.name.text().strip(), dlg.role.text().strip(), dlg.org.text().strip())
+        if dlg.save_voice.isChecked() and centroid is not None:
+            rec = self.brain.add_voice(VoiceRecord("", sp.name, sp.role, sp.organization, consent=True,
+                                                   consent_text="Consentement confirmé par l'opérateur"),
+                                       centroid)
+            sp.voice_id = rec.id
+            self.session.save(force=True)
+        self.render()
+
+    def merge_speakers(self):
+        it = self.spk_list.currentItem()
+        if it is None or self.session is None:
+            return
+        absorb = it.data(Qt.UserRole)
+        others = [s for s in self.session.speakers.values() if s.id != absorb]
+        if not others:
+            return
+        name, ok = QInputDialog.getItem(self, "Fusionner",
+                                        f"« {self.session.speakers[absorb].name} » est en fait :",
+                                        [s.name for s in others], 0, False)
+        if ok:
+            keep = next(s.id for s in others if s.name == name)
+            self.session.merge_speakers(keep, absorb)
+            if self.ident:
+                self.ident.merge(keep, absorb)
+                self.ident.save(self.session.dir)
+            self.render()
+
+    def add_marker(self, label: str):
+        if self.session is None:
+            return
+        t = self.engine.elapsed if self.engine.recording else self.session.duration
+        self.session.add_marker(t, label)
+        self.render()
+
+    def add_note(self):
+        text, ok = QInputDialog.getText(self, "Note", "Note à insérer (ex. diapo 12) :")
+        if ok and text.strip():
+            self.add_marker(f"[{text.strip()}]")
+
+    # ================= Export =================
+    def export_dialog(self):
+        if self.session is None or not self.session.segments:
+            QMessageBox.information(self, "Exporter", "Aucune transcription à exporter.")
+            return
+        dlg = ExportDialog(self.s, self.mode.currentData(), self)
+        if not dlg.exec():
+            return
+        kinds, opt = dlg.values()
+        self.s.export_logo, self.s.export_timestamps, self.s.timecode_offset = opt.logo, opt.timestamps, opt.offset
+        self.s.save()
+        base = self.session.dir / ("Transcription - " + "".join(
+            c if c.isalnum() or c in " -_" else "_" for c in self.session.title))
+        done = []
+        for k in kinds:
+            try:
+                done.append(export(self.session, k, base, opt).name)
+            except Exception as e:
+                QMessageBox.critical(self, "Export", f"{k} : {e}")
+        if done:
+            self.status("Exporté : " + ", ".join(done))
+            self.reveal()
+
+    def reveal(self):
+        if self.session:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.session.dir)))
+
+    def export_fiche(self):
+        from transcr8.export.fiche import write_fiche
+        p, _ = QFileDialog.getSaveFileName(self, "Fiche conférencier",
+                                           str(Path.home() / "Fiche_conferencier_Transcr8.pdf"), "PDF (*.pdf)")
+        if p:
+            write_fiche(Path(p))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(p))
+
+    # ================= Enregistrement d'intervenants =================
+    def import_enrollments(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Enregistrements d'intervenants", "",
+                                                "Audio (*.wav *.mp3 *.m4a *.aiff *.aif *.flac *.caf)")
+        for f in files:
+            self._analyze_enrollment(Path(f))
+
+    def record_enrollment(self):
+        if self.engine._in_stream is None:
+            QMessageBox.warning(self, "Entrée", "Aucune entrée audio active.")
+            return
+        dlg = RecordEnrollmentDialog(self.engine, self)
+        if not dlg.exec():
+            return
+        import soundfile as sf
+        audio = np.concatenate(dlg.chunks)
+        name, ok = QInputDialog.getText(self, "Nom du fichier", "NOM_Prenom de l'intervenant :")
+        stem = (name.strip() if ok and name.strip() else f"intervenant_{int(time.time())}").replace(" ", "_")
+        path = Path(tempfile.gettempdir()) / f"{stem}.wav"
+        sf.write(str(path), audio, self.engine.sr, subtype="PCM_24")
+        self._analyze_enrollment(path)
+
+    def _analyze_enrollment(self, path: Path):
+        self.status(f"Analyse de {path.name}…")
+
+        def work():
+            from transcr8.brain.enrollment import enroll_file
+            try:
+                res = enroll_file(path, self.live_backend)
+                self.bridge.enrollment.emit(res, str(path))
+            except Exception as e:
+                self.bridge.status.emit(f"{path.name} : analyse impossible ({e})")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _review_enrollment(self, res, path: str):
+        dlg = EnrollmentReviewDialog(res, path, self)
+        if not dlg.exec():
+            return
+        v = dlg.values()
+        rec = VoiceRecord("", v["name"], v["role"], v["organization"], spelled=v["spelled"],
+                          consent=v["consent"], consent_text=res.consent_text or "Consentement écrit",
+                          expires=v["expires"], languages=res.languages,
+                          quality={"snr_db": round(res.quality.snr_db, 1),
+                                   "duration": round(res.quality.duration, 1)} if res.quality else {})
+        self.brain.add_voice(rec, res.embedding, Path(path))
+        if self.ident is not None:
+            self.ident.voices.append(Voice(rec.id, res.embedding, rec.name, rec.role, rec.organization))
+        self.status(f"« {rec.name} » ajouté au cerveau.")
+
+    # ================= Divers =================
+    def status(self, msg: str):
+        self.statusBar().showMessage(msg)
+
+    def closeEvent(self, e):
+        if self.engine.recording:
+            if QMessageBox.question(self, "Quitter", "Un enregistrement est en cours. Arrêter et quitter ?") \
+                    != QMessageBox.Yes:
+                e.ignore()
+                return
+            self.engine.stop_recording()
+            if self.live:
+                self.live.stop(wait=True)
+            if self.session:
+                self.session.state = STATE_STOPPED
+                self.session.save(force=True)
+        self._cancel_final = True
+        self.sleep.stop()
+        self.engine.stop()
+        self.s.save()
+        e.accept()

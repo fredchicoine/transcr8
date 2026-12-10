@@ -1,0 +1,180 @@
+# Transcr8
+
+Transcr8 enregistre la sortie mono de la matrice et la transcrit **en direct, 100 % en local**, en français, en anglais ou dans un mélange des deux. Le script identifie qui parle, et on peut le corriger pendant la session puis l'exporter proprement.
+
+Plateforme : **macOS 13 ou plus récent, Mac Apple Silicon (M1 à M4)**. Recommandé : M2 ou plus récent avec 16 Go de mémoire.
+
+---
+
+## Compiler l'application (.app et .dmg)
+
+Sur un Mac Apple Silicon, avec internet **seulement pour cette étape** (téléchargement des modèles, environ 5 Go) :
+
+```bash
+brew install python@3.11
+```
+
+```bash
+./packaging/build_mac.sh
+```
+
+Résultat : `dist/Transcr8-0.1.0.dmg`. Il contient l'application, tous les modèles et la fiche pour les conférenciers. Une fois installée, l'application **n'utilise plus jamais internet**.
+
+**Pour distribuer à d'autres Mac sans avertissement de sécurité**, il faut un compte Apple Developer (99 $ US par année), puis :
+
+```bash
+xcrun notarytool store-credentials transcr8
+```
+
+```bash
+SIGN_ID="Developer ID Application: Captiv8 (XXXXXXXXXX)" NOTARY_PROFILE=transcr8 ./packaging/build_mac.sh
+```
+
+Sans signature, l'application fonctionne sur le Mac qui l'a compilée. Sur un autre Mac, il faut faire clic droit puis **Ouvrir** au premier lancement.
+
+**Lancer sans compiler** (pour le développement) :
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+```
+
+```bash
+python packaging/download_models.py
+```
+
+```bash
+python -m transcr8
+```
+
+---
+
+## Utilisation
+
+### Avant la session
+1. **Carte de son** et **canal** : choisissez le canal où arrive la sortie de la matrice. Réglez le **gain** pour que le vu-mètre « Entrée » tourne autour de −18 dB, avec des crêtes sous −6 dB. Le voyant rouge signale une saturation.
+2. **Format** : WAV 16 ou 24 bits, ou MP3 de 128 à 320 kbps, en mono ou en stéréo. Une **copie WAV brute** (`audio_brut.wav`) est toujours enregistrée en plus, comme filet de sécurité.
+3. **Dossier** des sessions : chaque session y a son propre sous-dossier.
+4. **Écoute** : choisissez la sortie casque, et le son brut ou traité.
+5. **Cerveau** : importez les enregistrements des conférenciers (voir plus bas) et activez les lexiques utiles.
+
+### Pendant la session
+- **● ENREGISTRER** : on donne un titre, un client, la langue et les lexiques actifs. Le texte défile ensuite en direct.
+- **Cliquez sur un nom** pour le renommer (nom, fonction, organisation). Tout le script se met à jour, et la voix peut être ajoutée au cerveau, avec consentement.
+- **Cliquez sur une phrase** pour la corriger, changer l'intervenant, ou **apprendre une correction** (« zarelto » devient « Xarelto ») qui s'appliquera partout ensuite.
+- **Fusionner** : si une même personne a été séparée en deux intervenants.
+- **Marqueurs** : F1 Début période de questions, F2 Fin période de questions, F3 Pause, F4 Reprise, F5 Conférencier suivant, F6 Note libre.
+- **Affichage épuré ou verbatim** : on peut basculer à tout moment.
+- **Alarme de perte de signal** : bandeau rouge et bip si rien n'arrive de la matrice pendant 8 secondes. Un marqueur est aussi ajouté au script.
+- Le Mac **ne se met pas en veille** pendant l'enregistrement.
+
+### Après la session
+- La **passe finale** démarre automatiquement : tout l'enregistrement brut est retranscrit avec le modèle le plus précis (Whisper large-v3). Les noms donnés pendant la session sont conservés. Les passages incertains, ou très différents du direct, sont **surlignés**.
+- **Exporter** : Word, PDF, TXT, sous-titres SRT et VTT, JSON. Options : épuré ou verbatim, horodatage, marqueurs, surlignage des passages incertains (version de travail), **décalage de timecode** pour se caler sur la vidéo, logo du client.
+
+### Récupération après un plantage
+L'audio (WAV mis à jour toutes les 2 secondes) et le texte (sauvegardé à chaque phrase) sont écrits en continu. Au prochain lancement, Transcr8 propose de **récupérer la session** et de relancer la passe finale sur l'audio récupéré.
+
+---
+
+## Les intervenants : enregistrement vocal standardisé
+
+Chaque conférencier lit le même texte d'environ 40 secondes. La fiche PDF bilingue se trouve dans **Aide > Fiche d'instructions pour les conférenciers**.
+
+1. « Je m'appelle [Prénom Nom], j'épelle : [N-O-M]. Je suis [fonction] chez [organisation]. »
+2. « J'accepte que ma voix soit utilisée pour m'identifier dans les transcriptions. »
+3. Phrase de référence en français (identique pour tous).
+4. « My name is [Prénom Nom]. » suivi de la phrase de référence en anglais.
+
+Le fichier se nomme **`NOM_Prenom.m4a`**. Le format est libre : Dictaphone de l'iPhone, WAV, MP3, etc.
+
+Il y a deux façons de l'ajouter :
+- **Cerveau > Importer des enregistrements** : un ou plusieurs fichiers à la fois.
+- **Cerveau > Enregistrer un intervenant au micro** : au soundcheck, **à travers la matrice**. C'est l'option à privilégier, car la voix passe par exactement la même chaîne audio que pendant la session.
+
+Transcr8 fait ensuite cinq choses :
+- il **contrôle la qualité** du fichier (durée, saturation, bruit, une seule voix) ;
+- il **extrait** le nom, la fonction, l'organisation et l'épellation, et corrige l'orthographe du nom à partir de l'épellation ;
+- il **compare** le nom entendu avec le nom du fichier ;
+- il **détecte le consentement** prononcé dans l'enregistrement ;
+- il affiche une **fiche à valider**. La voix et le nom entrent ensuite au cerveau, et le nom est ajouté automatiquement au lexique.
+
+Les voix inconnues sont nommées **« Question de la salle 1, 2… »**.
+
+### Loi 25 : données biométriques
+- Le consentement est exigé avant d'ajouter une voix. La preuve (l'enregistrement original) est conservée avec l'empreinte.
+- Chaque voix a une **date de suppression automatique** (1 an par défaut).
+- **Cerveau > Voix enregistrées > Supprimer définitivement** efface l'empreinte et l'enregistrement.
+- Rien ne quitte l'ordinateur.
+- La création d'une banque de caractéristiques biométriques doit être **déclarée à la Commission d'accès à l'information**. À valider avec un juriste.
+
+---
+
+## Le cerveau
+
+Il est conservé dans `~/Library/Application Support/Transcr8/cerveau/`.
+
+| Élément | Rôle |
+|---|---|
+| Voix | Empreintes vocales (ECAPA-TDNN), fiche, preuve de consentement, date d'expiration |
+| Lexiques | Médical, juridique, par client… Import depuis TXT, CSV, Excel ou Word. Les termes actifs orientent la reconnaissance. |
+| Corrections apprises | Remplacements appliqués automatiquement à toutes les transcriptions |
+
+Pour sauvegarder le cerveau ou le copier sur un autre Mac, copiez ce dossier.
+
+---
+
+## Qualité du texte
+
+**Verbatim ou épuré**
+- La transcription est toujours faite en **verbatim** : Whisper est incité à garder les « euh ».
+- Le mode **épuré** en est dérivé. Il retire les hésitations, les répétitions (« le le ») et les faux départs (« on va, on va faire »), mais **ne reformule jamais**.
+- Les répétitions voulues (« très très », « non non », « nous nous sommes ») sont conservées.
+
+**Protection contre les hallucinations**
+1. Une détection de voix (Silero VAD) fait que rien n'est transcrit pendant un silence ou de la musique.
+2. Les segments sont rejetés selon les mesures du modèle : probabilité de non-parole, confiance, taux de compression.
+3. Une liste noire retire les phrases fantômes connues (« Sous-titres réalisés par… », « Merci d'avoir regardé »…).
+4. Les boucles de répétition sont coupées.
+5. Les passages à faible confiance sont **surlignés**, jamais inventés.
+6. Le texte du direct est comparé à celui de la passe finale, et les écarts sont signalés.
+
+**Français et anglais** : la langue est détectée par énoncé et limitée au français et à l'anglais. Un énoncé très court garde la langue de l'énoncé précédent.
+
+---
+
+## Traitement audio
+
+| Circuit | Traitement |
+|---|---|
+| Transcription | Passe-haut 80 Hz et rééchantillonnage à 16 kHz. Volontairement peu traité. |
+| Fichier enregistré et écoute | Passe-haut, leveler (AGC lent, ±12 dB, ne remonte pas le bruit de fond), compresseur 3:1, limiteur à −1 dBFS. Chaque étape peut être activée ou non. |
+| Copie de sécurité | WAV 24 bits brut, sans aucun traitement |
+
+---
+
+## Architecture
+
+```
+transcr8/
+  audio/      engine (entrée, écoute, vu-mètres, double écriture), dsp, encoder (WAV/MP3), devices
+  asr/        whisper_backend (mlx-whisper ; repli faster-whisper), vad (Silero), cleanup, hallucination
+  speakers/   embedder (ECAPA), identifier (voix connues, voix de la salle)
+  brain/      store (voix, lexiques, corrections), enrollment (enregistrement standardisé)
+  export/     writers (docx, pdf, txt, srt, vtt, json), fiche (PDF conférenciers)
+  ui/         interface PySide6
+  pipeline.py transcription en direct et passe finale
+  session.py  modèle de session et sauvegarde continue
+packaging/    build_mac.sh, transcr8.spec, download_models.py, entitlements, icône
+tests/        python -m pytest -q tests
+```
+
+## Limites connues
+- **Voix qui se chevauchent** : sur une entrée mono, la phrase est attribuée à la voix dominante.
+- **Changement d'intervenant sans pause** : le découpage se fait sur les silences d'environ 0,7 seconde. Un échange très rapide peut être attribué à la même personne. On corrige avec un clic sur la phrase, ou avec Fusionner.
+- La **première ouverture** charge les modèles, ce qui prend 10 à 20 secondes.
+
+## Prévu pour la version 2
+- Éditeur synchronisé : un clic sur une phrase fait jouer l'audio à cet endroit.
+- Résumé ou procès-verbal automatique par une IA locale.
+- Chiffrement du cerveau et des sessions.
+- Version Windows (.exe).
