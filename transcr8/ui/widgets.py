@@ -4,9 +4,9 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
-ACCENT = "#ff5a36"
-BG = "#16181d"
-PANEL = "#1f232b"
+ACCENT = "#ff0000"      # rouge Captiv8
+BG = "#141413"
+PANEL = "#1d1d1b"       # noir Captiv8
 TEXT = "#e8eaed"
 MUTED = "#8a919e"
 
@@ -94,8 +94,8 @@ QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color
 QPushButton {{ background: #2b303a; border: 1px solid #383e4a; border-radius: 6px; padding: 6px 10px; }}
 QPushButton:hover {{ background: #343a46; }}
 QPushButton:disabled {{ color: #5c6370; }}
-QPushButton#rec {{ background: #c0392b; font-size: 16px; font-weight: 700; padding: 12px; border: none; }}
-QPushButton#rec:checked {{ background: #2b303a; color: #ff6b5a; border: 2px solid #c0392b; }}
+QPushButton#rec {{ background: {ACCENT}; font-size: 16px; font-weight: 700; padding: 12px; border: none; }}
+QPushButton#rec:checked {{ background: #2b2b29; color: {ACCENT}; border: 2px solid {ACCENT}; }}
 QPushButton#marker {{ text-align: left; }}
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{ background: #0f1115; border: 1px solid #2b303a; border-radius: 5px; padding: 4px; }}
 QTextBrowser {{ background: #0f1115; border: 1px solid #2b303a; border-radius: 8px; padding: 10px; font-size: 15px; }}
@@ -103,10 +103,16 @@ QListWidget {{ background: #0f1115; border: 1px solid #2b303a; border-radius: 6p
 QListWidget::item {{ padding: 6px; }}
 QListWidget::item:selected {{ background: #343a46; }}
 QLabel#time {{ font-size: 28px; font-weight: 700; font-family: Menlo, monospace; }}
-QLabel#alarm {{ background: #c0392b; color: white; font-weight: 700; padding: 8px; border-radius: 6px; }}
+QLabel#alarm {{ background: {ACCENT}; color: white; font-weight: 700; padding: 8px; border-radius: 6px; }}
 QLabel#muted {{ color: {MUTED}; }}
 QProgressBar {{ border: 1px solid #2b303a; border-radius: 5px; text-align: center; }}
 QProgressBar::chunk {{ background: {ACCENT}; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::groove:horizontal {{ height: 4px; background: #3a3a38; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: #e8eaed; width: 14px; margin: -6px 0; border-radius: 7px; }}
+QWidget#brandbar {{ background: {PANEL}; border-bottom: 2px solid {ACCENT}; }}
+QLabel#brandname {{ font-size: 22px; font-weight: 800; letter-spacing: 0.5px; }}
+QLabel#brandby {{ color: {MUTED}; font-size: 12px; }}
 QTableWidget {{ background: #0f1115; gridline-color: #2b303a; }}
 QHeaderView::section {{ background: {PANEL}; padding: 4px; border: none; }}
 """

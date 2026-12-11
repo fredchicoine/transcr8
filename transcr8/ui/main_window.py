@@ -9,17 +9,17 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
                                QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
                                QSlider, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
 
-from transcr8 import APP_NAME, __version__
+from transcr8 import APP_NAME, COMPANY, __version__
 from transcr8.audio import devices
 from transcr8.audio.encoder import FORMATS, bytes_per_second
 from transcr8.brain.store import Brain, VoiceRecord
-from transcr8.config import Settings
+from transcr8.config import Settings, asset
 from transcr8.export.writers import ExportOptions, export, tc
 from transcr8.session import STATE_FINAL, STATE_RECORDING, STATE_STOPPED, Session, new_session_dir
 from transcr8.speakers.identifier import SpeakerIdentifier, Voice
@@ -67,7 +67,8 @@ class MainWindow(QMainWindow):
         self.engine = AudioEngine(self.s)
         self.engine.on_signal_lost = self.bridge.signal_lost.emit
 
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowTitle(f"{APP_NAME} — {COMPANY}")
+        self.setWindowIcon(QIcon(str(asset("captiv8.png"))))
         self.resize(1440, 900)
         self._build_ui()
         self._build_menu()
@@ -80,9 +81,32 @@ class MainWindow(QMainWindow):
             self.status(f"Voix expirées supprimées : {', '.join(gone)}")
 
     # ================= Interface =================
+    def _brand_bar(self) -> QWidget:
+        bar = QWidget(objectName="brandbar")
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(14, 8, 14, 8)
+        h.setSpacing(12)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(asset("captiv8_256.png"))).scaled(
+            38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        # pastille claire : le « 8 » noir du logo reste lisible sur le bandeau sombre
+        logo.setStyleSheet("background: white; border-radius: 8px; padding: 3px;")
+        h.addWidget(logo)
+        h.addWidget(QLabel(APP_NAME, objectName="brandname"))
+        h.addWidget(QLabel(f"par {COMPANY}  ·  transcription locale", objectName="brandby"))
+        h.addStretch(1)
+        h.addWidget(QLabel(f"v{__version__}", objectName="brandby"))
+        return bar
+
     def _build_ui(self):
+        outer = QWidget()
+        ov = QVBoxLayout(outer)
+        ov.setContentsMargins(0, 0, 0, 0)
+        ov.setSpacing(0)
+        ov.addWidget(self._brand_bar())
         root = QSplitter(Qt.Horizontal)
-        self.setCentralWidget(root)
+        ov.addWidget(root, 1)
+        self.setCentralWidget(outer)
         root.addWidget(self._left_panel())
         center = QWidget()
         cv = QVBoxLayout(center)
@@ -274,6 +298,10 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             m.addAction(a)
         m = mb.addMenu("Aide")
+        about = QAction(f"À propos de {APP_NAME}", self)
+        about.setMenuRole(QAction.AboutRole)   # placé dans le menu « Transcr8 » sur Mac
+        about.triggered.connect(self.about)
+        m.addAction(about)
         a = QAction("Fiche d'instructions pour les conférenciers (PDF)…", self)
         a.triggered.connect(self.export_fiche)
         m.addAction(a)
@@ -866,6 +894,16 @@ class MainWindow(QMainWindow):
         self.status(f"« {rec.name} » ajouté au cerveau.")
 
     # ================= Divers =================
+    def about(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"À propos de {APP_NAME}")
+        box.setIconPixmap(QPixmap(str(asset("captiv8_256.png"))).scaled(
+            96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        box.setText(f"<h2>{APP_NAME}</h2><p>Version {__version__}</p>"
+                    f"<p>Enregistrement et transcription multi-intervenants,<br>entièrement sur cet ordinateur.</p>"
+                    f"<p>© {COMPANY} — captiv8.live</p>")
+        box.exec()
+
     def status(self, msg: str):
         self.statusBar().showMessage(msg)
 

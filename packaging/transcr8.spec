@@ -19,6 +19,7 @@ for pkg in ("mlx", "mlx_whisper", "speechbrain", "silero_vad", "torchaudio", "av
         print("collect_all ignoré :", pkg, e)
 
 datas += [(str(ROOT / "models"), "models"),
+          (str(ROOT / "transcr8" / "assets"), "transcr8/assets"),
           (str(ROOT / "docs" / "Fiche_conferencier_Transcr8.pdf"), "docs")]
 
 a = Analysis([str(ROOT / "transcr8" / "__main__.py")], pathex=[str(ROOT)], binaries=binaries,
@@ -35,6 +36,7 @@ app = BUNDLE(coll, name="Transcr8.app", icon=str(icon) if icon.exists() else Non
              info_plist={
                  "CFBundleName": "Transcr8",
                  "CFBundleDisplayName": "Transcr8",
+                 "NSHumanReadableCopyright": "© Captiv8",
                  "CFBundleShortVersionString": __version__,
                  "CFBundleVersion": __version__,
                  "LSMinimumSystemVersion": "13.0",

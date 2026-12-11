@@ -1,3 +1,6 @@
 """Transcr8 — enregistrement et transcription locale multi-intervenants."""
 __version__ = "0.1.0"
 APP_NAME = "Transcr8"
+COMPANY = "Captiv8"
+BRAND_RED = "#ff0000"
+BRAND_DARK = "#1d1d1b"

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from transcr8.config import asset
 from transcr8.brain.enrollment import CONSENT_EN, CONSENT_FR, REF_EN, REF_FR
 
 
@@ -12,7 +13,7 @@ def write_fiche(path: Path) -> Path:
     from reportlab.lib.pagesizes import LETTER
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
-    from reportlab.platypus import PageBreak, Paragraph as P, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Image, PageBreak, Paragraph as P, SimpleDocTemplate, Spacer, Table, TableStyle
 
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["BodyText"], fontSize=11, leading=15)
@@ -22,7 +23,8 @@ def write_fiche(path: Path) -> Path:
     def section(lang: str) -> list:
         fr = lang == "fr"
         e = escape
-        s = [P("Transcr8 — " + ("Enregistrement de votre voix" if fr else "Voice registration"), ss["Title"]),
+        s = [Image(str(asset("captiv8_256.png")), width=2.2 * cm, height=2.2 * cm),
+             P("Transcr8 — " + ("Enregistrement de votre voix" if fr else "Voice registration"), ss["Title"]),
              P(e("Pourquoi ? Pour que votre nom apparaisse correctement dans la transcription de la séance, "
                  "au lieu de « Intervenant 1 »." if fr else
                  "Why? So your name appears correctly in the session transcript instead of \"Speaker 1\"."), body),
@@ -63,6 +65,6 @@ def write_fiche(path: Path) -> Path:
         return s
 
     doc = SimpleDocTemplate(str(path), pagesize=LETTER, leftMargin=2 * cm, rightMargin=2 * cm,
-                            topMargin=1.8 * cm, bottomMargin=1.8 * cm, title="Transcr8 — Fiche conférencier")
+                            topMargin=1.8 * cm, bottomMargin=1.8 * cm, title="Transcr8 — Fiche conférencier", author="Captiv8")
     doc.build(section("fr") + [PageBreak()] + section("en"))
     return path

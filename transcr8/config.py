@@ -30,6 +30,11 @@ def resources_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def asset(name: str) -> Path:
+    """Éléments de marque (logo Captiv8) livrés avec le paquet."""
+    return Path(__file__).resolve().parent / "assets" / name
+
+
 def models_dir() -> Path:
     env = os.environ.get("TRANSCR8_MODELS")
     return Path(env) if env else resources_dir() / "models"

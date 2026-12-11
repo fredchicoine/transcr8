@@ -109,6 +109,8 @@ def to_txt(session: Session, path: Path, opt: ExportOptions) -> Path:
             lines.append(f"{prefix}{b.speaker} :")
             lines.append(textwrap.fill(b.text, 100))
         lines.append("")
+    lines.append("—" * 40)
+    lines.append("Transcription : Transcr8 par Captiv8")
     path.write_text("\n".join(lines), "utf-8")
     return path
 
@@ -162,7 +164,7 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
             if unc and opt.highlight_uncertain:
                 run.font.highlight_color = WD_COLOR_INDEX.YELLOW
     sec = d.sections[0]
-    sec.footer.paragraphs[0].text = f"{session.title} — Transcr8"
+    sec.footer.paragraphs[0].text = f"{session.title} — Transcription : Transcr8 par Captiv8"
     d.save(str(path))
     return path
 
@@ -213,12 +215,13 @@ def to_pdf(session: Session, path: Path, opt: ExportOptions) -> Path:
         c.saveState()
         c.setFont("Helvetica", 8)
         c.setFillColor(colors.grey)
-        c.drawString(2 * cm, 1.2 * cm, (session.title or "")[:90])
+        c.drawString(2 * cm, 1.2 * cm, (session.title or "")[:70] + " — Transcr8 par Captiv8")
         c.drawRightString(LETTER[0] - 2 * cm, 1.2 * cm, f"Page {d.page}")
         c.restoreState()
 
     doc = SimpleDocTemplate(str(path), pagesize=LETTER, leftMargin=2.2 * cm, rightMargin=2.2 * cm,
-                            topMargin=2 * cm, bottomMargin=2 * cm, title=session.title, author="Transcr8")
+                            topMargin=2 * cm, bottomMargin=2 * cm, title=session.title,
+                            author="Captiv8", creator="Transcr8 par Captiv8")
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return path
 

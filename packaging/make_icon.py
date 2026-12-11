@@ -1,35 +1,18 @@
-"""Génère packaging/Transcr8.icns (Mac uniquement : utilise iconutil)."""
+"""Icône de l'application à partir du logo Captiv8 (même méthode que Messag8).
+Mac uniquement : utilise sips et iconutil."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPainterPath
-
-app = QGuiApplication(sys.argv)
-out = Path(__file__).parent / "Transcr8.icns"
+ROOT = Path(__file__).resolve().parent.parent
+src = ROOT / "transcr8" / "assets" / "captiv8.png"
+out = ROOT / "packaging" / "Transcr8.icns"
 with tempfile.TemporaryDirectory() as d:
-    iconset = Path(d) / "Transcr8.iconset"
+    iconset = Path(d) / "AppIcon.iconset"
     iconset.mkdir()
-    for size in (16, 32, 64, 128, 256, 512, 1024):
-        img = QImage(size, size, QImage.Format_ARGB32)
-        img.fill(Qt.transparent)
-        p = QPainter(img)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(size * 0.06, size * 0.06, size * 0.88, size * 0.88)
-        path = QPainterPath()
-        path.addRoundedRect(r, size * 0.2, size * 0.2)
-        p.fillPath(path, QColor("#16181d"))
-        p.setPen(QColor("#ff5a36"))
-        f = QFont("Helvetica Neue", int(size * 0.42), QFont.Bold)
-        p.setFont(f)
-        p.drawText(r, Qt.AlignCenter, "T8")
-        p.end()
-        for scale, name in ((1, f"icon_{size}x{size}.png"), (2, f"icon_{size // 2}x{size // 2}@2x.png")):
-            if scale == 2 and size >= 32:
-                img.save(str(iconset / name))
-            elif scale == 1 and size <= 512:
-                img.save(str(iconset / name))
+    for s in (16, 32, 128, 256, 512):
+        for size, name in ((s, f"icon_{s}x{s}.png"), (s * 2, f"icon_{s}x{s}@2x.png")):
+            subprocess.run(["sips", "-z", str(size), str(size), str(src), "--out", str(iconset / name)],
+                           check=True, capture_output=True)
     subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
 print("Icône :", out)
