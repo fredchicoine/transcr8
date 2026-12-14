@@ -443,6 +443,12 @@ class ExportDialog(QDialog):
         w = QWidget()
         w.setLayout(box)
         f.addRow("Formats", w)
+        from transcr8.export.pdf_brand import STYLES
+        self.style = QComboBox()
+        for code, label in STYLES.items():
+            self.style.addItem(label, code)
+        self.style.setCurrentIndex(max(0, self.style.findData(settings.export_style)))
+        f.addRow("Mise en page Captiv8", self.style)
         self.mode = QComboBox()
         self.mode.addItem("Épuré (texte propre et lisible)", "epure")
         self.mode.addItem("Verbatim (avec les « euh »)", "verbatim")
@@ -481,4 +487,5 @@ class ExportDialog(QDialog):
         kinds = [k for k, c in self.checks.items() if c.isChecked()]
         return kinds, ExportOptions(mode=self.mode.currentData(), timestamps=self.ts.isChecked(),
                                     offset=self.offset.value(), markers=self.markers.isChecked(),
-                                    highlight_uncertain=self.unc.isChecked(), logo=self.logo.text())
+                                    highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
+                                    style=self.style.currentData())

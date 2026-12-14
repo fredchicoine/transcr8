@@ -54,13 +54,23 @@ def _tidy(text: str) -> str:
 
 _FILLER_ALT = "|".join(re.escape(f) for f in ALL_FILLERS)
 # « X, euh, Y » → « X, Y » : on garde une virgule (pause réelle de l'orateur)
-_FILLER_BETWEEN_COMMAS = re.compile(r",\s*(?:(?:" + _FILLER_ALT + r")(?![\w'’-])[.…]*\s*,\s*)+", re.IGNORECASE)
+_FILLER_BETWEEN_COMMAS = re.compile(r"(\w+)\s*,\s*(?:(?:" + _FILLER_ALT + r")(?![\w'’-])[.…]*\s*,\s*)+",
+                                    re.IGNORECASE)
+# Après ces mots, la phrase continue : la virgule venait seulement de l'hésitation.
+_GLUE = {"que", "qu", "de", "du", "des", "le", "la", "les", "un", "une", "à", "au", "aux", "et", "ou", "pour",
+         "avec", "dans", "sur", "par", "en", "est", "sont", "the", "a", "an", "of", "to", "with", "and", "or",
+         "for", "in", "on", "at", "is", "are", "about", "that", "my", "your", "our", "this"}
+
+
+def _comma_filler(m: re.Match) -> str:
+    w = m.group(1)
+    return f"{w} " if w.lower() in _GLUE else f"{w}, "
 
 
 def clean_text(text: str, language: str = "") -> str:
     if not text:
         return ""
-    t = _FILLER_BETWEEN_COMMAS.sub(", ", text)
+    t = _FILLER_BETWEEN_COMMAS.sub(_comma_filler, text)
     t = _FILLER_RE.sub(" ", t)
     t = _REPEAT_PHRASE.sub(lambda m: m.group(1), t)
     t = _dedupe_words(t)

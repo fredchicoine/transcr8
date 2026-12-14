@@ -22,8 +22,8 @@ def home(tmp_path, monkeypatch):
 
 # ---------- nettoyage ----------
 @pytest.mark.parametrize("src,exp", [
-    ("Euh, je pense que, euh, c'est le le bon choix.", "Je pense que, c'est le bon choix."),
-    ("Thank you, um, my question is, uh, about dosage.", "Thank you, my question is, about dosage."),
+    ("Euh, je pense que, euh, c'est le le bon choix.", "Je pense que c'est le bon choix."),
+    ("Thank you, um, my question is, uh, about dosage.", "Thank you, my question is about dosage."),
     ("Bon, euh je crois que oui.", "Bon, je crois que oui."),
     ("On va, on va faire le point.", "On va faire le point."),
     ("Um, so we, uh, we need to start.", "So we need to start."),
@@ -208,7 +208,7 @@ def test_exports(tmp_path):
         assert p.stat().st_size > 50
     txt = (tmp_path / "out.txt").read_text("utf-8")
     assert "Bonjour à tous. On commence" in txt and "Euh" not in txt
-    assert "Début période de questions" in txt
+    assert "DÉBUT PÉRIODE DE QUESTIONS" in txt and "Captiv8" in txt
     srt = (tmp_path / "out.srt").read_text("utf-8")
     assert "00:00:07,000 --> 00:00:09,000" in srt
     assert json.loads((tmp_path / "out.json").read_text("utf-8"))["title"] == "Colloque cardio"

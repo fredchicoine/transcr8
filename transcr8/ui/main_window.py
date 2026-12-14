@@ -21,7 +21,7 @@ from transcr8.audio.encoder import FORMATS, bytes_per_second
 from transcr8.brain.store import Brain, VoiceRecord
 from transcr8.config import Settings, asset
 from transcr8.export.writers import ExportOptions, export, tc
-from transcr8.session import STATE_FINAL, STATE_RECORDING, STATE_STOPPED, Session, new_session_dir
+from transcr8.session import Marker, STATE_FINAL, STATE_RECORDING, STATE_STOPPED, Session, new_session_dir
 from transcr8.speakers.identifier import SpeakerIdentifier, Voice
 from transcr8.system.mac import SleepGuard, free_bytes
 from transcr8.ui.dialogs import (CorrectionsDialog, EnrollmentReviewDialog, ExportDialog,
@@ -654,39 +654,34 @@ class MainWindow(QMainWindow):
             self._colors[sid] = SPEAKER_COLORS[len(self._colors) % len(SPEAKER_COLORS)]
         return self._colors[sid]
 
-    def _seg_html(self, seg, show_speaker: bool) -> str:
-        mode = self.mode.currentData()
-        txt = html.escape(seg.display(mode))
-        if seg.flagged:
-            txt = f'<span style="background:#5a4a12;">{txt}</span>'
-        out = ""
-        if show_speaker:
-            sp = self.session.speaker(seg.speaker)
-            name = html.escape(sp.name if sp else "?")
-            out += (f'<p style="margin-top:14px; margin-bottom:2px;">'
-                    f'<a href="spk:{seg.speaker}" style="color:{self._color(seg.speaker)}; '
-                    f'font-weight:700; text-decoration:none;">{name}</a>'
-                    f'&nbsp;&nbsp;<span style="color:#6b7280; font-size:12px;">{tc(seg.start)}</span></p>')
-        out += (f'<a href="seg:{seg.id}" style="color:#e8eaed; text-decoration:none;">{txt}</a> ')
-        return out
-
     def render(self):
+        """Affichage aéré : nom de l'intervenant, puis paragraphes de 1 à 3 phrases."""
+        from transcr8.export.writers import ExportOptions, build
         if self.session is None:
             self.view.clear()
             self.session_lbl.setText("Aucune session")
             return
         s = self.session
         self.session_lbl.setText(s.title + (f" — {s.client}" if s.client else ""))
-        parts, last = [], None
-        for item in s.timeline():
-            if hasattr(item, "label") and not hasattr(item, "text"):
-                parts.append(f'<p style="color:#8a919e; text-align:center; font-style:italic;">'
-                             f'— {html.escape(item.label)} · {tc(item.time)} —</p>')
-                last = None
+        opt = ExportOptions(mode=self.mode.currentData(), speaker_roles=False)
+        parts = []
+        for b in build(s, opt):
+            if isinstance(b, Marker):
+                parts.append(f'<p style="color:#ff0000; text-align:center; font-size:12px; font-weight:700; '
+                             f'margin:18px 0;">——  {html.escape(b.label.upper())} · {tc(b.time)}  ——</p>')
                 continue
-            parts.append(self._seg_html(item, item.speaker != last))
-            last = item.speaker
-        self._last_speaker = last
+            parts.append(f'<p style="margin-top:22px; margin-bottom:6px;">'
+                         f'<a href="spk:{b.speaker_id}" style="color:{self._color(b.speaker_id)}; '
+                         f'font-weight:700; text-decoration:none;">{html.escape(b.speaker)}</a>'
+                         f'&nbsp;&nbsp;<span style="color:#6b7280; font-size:12px;">{tc(b.start)}</span></p>')
+            for block, keys in zip(b.blocks, b.para.keys):
+                sents = []
+                for (txt, unc), key in zip(block, keys):
+                    t = html.escape(txt)
+                    if unc:
+                        t = f'<span style="background:#5a4a12;">{t}</span>'
+                    sents.append(f'<a href="seg:{key}" style="color:#e8eaed; text-decoration:none;">{t}</a>')
+                parts.append('<p style="margin:0 0 12px 14px; line-height:150%;">' + " ".join(sents) + "</p>")
         sb = self.view.verticalScrollBar()
         pos = sb.value()
         self.view.setHtml("".join(parts))
@@ -697,15 +692,8 @@ class MainWindow(QMainWindow):
         self._refresh_speakers()
 
     def _on_segment(self, seg):
-        if seg not in self.session.segments:
-            return
-        cur = self.view.textCursor()
-        cur.movePosition(cur.MoveOperation.End)
-        cur.insertHtml(self._seg_html(seg, seg.speaker != getattr(self, "_last_speaker", None)))
-        self._last_speaker = seg.speaker
-        if self.autoscroll.isChecked():
-            self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
-        self._refresh_speakers()
+        if seg in self.session.segments:
+            self.render()
 
     def _refresh_speakers(self):
         cur = self.spk_list.currentItem().data(Qt.UserRole) if self.spk_list.currentItem() else None
@@ -819,6 +807,7 @@ class MainWindow(QMainWindow):
             return
         kinds, opt = dlg.values()
         self.s.export_logo, self.s.export_timestamps, self.s.timecode_offset = opt.logo, opt.timestamps, opt.offset
+        self.s.export_style = opt.style
         self.s.save()
         base = self.session.dir / ("Transcription - " + "".join(
             c if c.isalnum() or c in " -_" else "_" for c in self.session.title))
