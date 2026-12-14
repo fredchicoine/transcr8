@@ -60,3 +60,23 @@ def test_live_and_final(tmp_path, monkeypatch):
     assert abs(got[0].start - 1.0) < 0.5
     new = final_pass(sess, tmp_path / "audio_brut.wav", ident, FakeBackend(), brain, "auto")
     assert len(new) == 2 and all(s.final for s in new)
+
+
+def test_unknown_speaker_names_itself(tmp_path):
+    from types import SimpleNamespace
+
+    from transcr8.session import Segment, Speaker
+    sess = Session(tmp_path, "Test")
+    sess.add_speaker(Speaker("a", "Dre Bélanger", voice_id="v"))
+    sess.add_speaker(Speaker("q1", "Question de la salle 1", is_unknown=True))
+    sess.add_segment(Segment(0, 5, "Merci pour vos questions.", "a"))
+    msgs = []
+    fake = SimpleNamespace(session=sess, on_status=msgs.append)
+    seg = Segment(6, 9, "Bonjour, Marie Côté, infirmière au CHUM. Ma question porte sur la dose.", "q1")
+    LiveTranscriber._maybe_self_named(fake, "q1", [seg])
+    sp = sess.speakers["q1"]
+    assert (sp.name, sp.role, sp.organization, sp.is_unknown) == ("Marie Côté", "infirmière", "CHUM", False)
+    assert msgs and "Marie Côté" in msgs[0]
+    # une personne déjà connue n'est jamais renommée
+    LiveTranscriber._maybe_self_named(fake, "a", [Segment(10, 12, "Je m'appelle Paul Roy.", "a")])
+    assert sess.speakers["a"].name == "Dre Bélanger"

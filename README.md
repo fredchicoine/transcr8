@@ -120,6 +120,15 @@ Transcr8 fait ensuite cinq choses :
 
 Les voix inconnues sont nommées **« Question de la salle 1, 2… »**.
 
+**Une voix inconnue qui se présente est renommée automatiquement.** Il faut que la personne se présente au début de sa prise de parole, par exemple :
+- « Bonjour, je m'appelle Marie Côté, je suis infirmière au CHUM… »
+- « Oui bonjour, Marie Côté du CHUM… »
+- « Hi, my name is John Smith, from Pfizer… »
+
+« Question de la salle 2 » devient alors « Marie Côté », avec sa fonction et son organisation, partout dans le texte. Un message en bas de la fenêtre le signale, et un clic sur le nom permet de corriger.
+
+Transcr8 reste prudent : il ne renomme jamais une voix déjà connue. Il ignore aussi les phrases comme « je suis d'accord », « comme disait Marc Tremblay » ou « Bonjour Julie Bélanger, merci… », qui s'adressent à quelqu'un d'autre. Ce comportement est réglable (`auto_name_intro` dans les réglages).
+
 ### Loi 25 : données biométriques
 - Le consentement est exigé avant d'ajouter une voix. La preuve (l'enregistrement original) est conservée avec l'empreinte.
 - Chaque voix a une **date de suppression automatique** (1 an par défaut).

@@ -91,6 +91,24 @@ class LiveTranscriber:
             except Exception as e:  # ne jamais arrêter l'enregistrement pour une erreur de transcription
                 self.on_status(f"Erreur de transcription : {e}")
 
+    def _maybe_self_named(self, sid: str, segs: list[Segment]) -> None:
+        """Une voix inconnue qui se présente (« Marie Côté, du CHUM ») est renommée aussitôt."""
+        sp = self.session.speakers.get(sid)
+        if sp is None or not sp.is_unknown:
+            return
+        prev = self.session.segments[-1].speaker if self.session.segments else None
+        if prev == sid and sum(1 for x in self.session.segments if x.speaker == sid) > 2:
+            return                       # pas un début de prise de parole
+        from transcr8.speakers.self_intro import find_intro
+        intro = find_intro(" ".join(x.text for x in segs))
+        if intro is None:
+            return
+        old = sp.name
+        self.session.rename_speaker(sid, intro.name, intro.role, intro.organization)
+        extra = ", ".join(x for x in (intro.role, intro.organization) if x)
+        self.on_status(f"« {old} » s'est présenté : {intro.name}" + (f" ({extra})" if extra else "")
+                       + ". Cliquez sur le nom pour corriger au besoin.")
+
     def process(self, u: Utterance) -> list[Segment]:
         t0 = time.monotonic()
         dur = len(u.audio) / SR
@@ -101,6 +119,8 @@ class LiveTranscriber:
         if res.language in ("fr", "en"):
             self.last_lang = res.language
         segs = utterance_to_segments(u, res, sid, self.brain)
+        if segs and getattr(self.s, "auto_name_intro", True):
+            self._maybe_self_named(sid, segs)
         for sg in segs:
             self.session.add_segment(sg)
             self.on_segment(sg)

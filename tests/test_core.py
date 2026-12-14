@@ -340,3 +340,23 @@ def test_parse_transcript_english():
     r = parse_transcript("Je m'appelle Julie Bélanger, j'épelle : B-É-L-A-N-G-E-R. Je suis cardiologue au CHUM. "
                          "J'accepte que ma voix soit utilisée pour m'identifier dans les transcriptions.")
     assert r["name"] == "Julie Bélanger" and r["role"] == "cardiologue" and r["organization"] == "CHUM"
+
+
+def test_find_intro():
+    from transcr8.speakers.self_intro import find_intro
+    ok = {
+        "Bonjour, je m'appelle Marie Côté, je suis infirmière au CHUM. Ma question": ("Marie Côté", "CHUM", "infirmière"),
+        "Oui bonjour, Marie Côté du CHUM. J'aimerais savoir": ("Marie Côté", "CHUM", ""),
+        "Euh, mon nom est Jean de la Fontaine, de l'Université Laval.": ("Jean de la Fontaine", "Université Laval", ""),
+        "Hi, my name is John Smith, I'm a pharmacist at Pfizer.": ("John Smith", "Pfizer", "pharmacist"),
+        "Thank you. I'm Sarah O'Brien with McGill University Health Centre.": ("Sarah O'Brien", "McGill University Health Centre", ""),
+        "Je m'appelle Marie et j'ai une question.": ("Marie", "", ""),
+    }
+    for text, exp in ok.items():
+        r = find_intro(text)
+        assert r and (r.name, r.organization, r.role) == exp, text
+    for text in ["Je suis content de voir que les résultats sont bons.", "Je suis d'accord avec le Dr Tremblay.",
+                 "Merci. Comme disait Marc Tremblay du CHUM, on doit ajuster.",
+                 "Bonjour Julie Bélanger, merci pour la présentation.", "I'm wondering whether the dose matters.",
+                 "Je suis la présidente du comité.", "Thank you Doctor Smith. My question is about dosage."]:
+        assert find_intro(text) is None, text
