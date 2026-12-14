@@ -8,15 +8,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [[ "$(uname -m)" != "arm64" ]]; then echo "Un Mac Apple Silicon est requis."; exit 1; fi
-PY=${PYTHON:-python3.11}
-command -v "$PY" >/dev/null || { echo "Installez Python 3.11 : brew install python@3.11"; exit 1; }
-
 echo "== 1/5 Environnement"
-"$PY" -m venv .venv
+# uv fournit son propre Python 3.11 : pas besoin de Homebrew, et pas de souci d'ensurepip.
+UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
+if [[ ! -x "$UV" ]]; then
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+  UV="$HOME/.local/bin/uv"
+fi
+rm -rf .venv
+"$UV" python install 3.11
+"$UV" venv --python 3.11 .venv
 source .venv/bin/activate
-pip install -U pip wheel
-pip install -r requirements.txt pyinstaller pytest
-
+"$UV" pip install -r requirements.txt pyinstaller pytest
 echo "== 2/5 Tests"
 python -m pytest -q tests
 
