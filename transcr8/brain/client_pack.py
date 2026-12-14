@@ -191,7 +191,7 @@ def read_pack(folder: Path) -> ClientPack:
         elif ext in (".pdf", ".pptx", ".key", ".docx", ".doc", ".xlsx"):
             pack.documents.append(p)
     if pack.workbook is None:
-        pack.warnings.append("Classeur Transcr8_Preparation.xlsx introuvable")
+        pack.warnings.append("Pas de classeur : ajoutez les noms et les mots difficiles dans Cerveau > Lexiques")
     for s in pack.speakers:
         if s.consent and s.consent.lower().startswith(("non", "no")):
             pack.warnings.append(f"{s.name} : pas de consentement pour la voix (sera « Intervenant » nommé à la main)")

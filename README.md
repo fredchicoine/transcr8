@@ -174,20 +174,19 @@ cd companion/captiv8-transcr8 && npm install && npm run package
 
 ## Préparer un événement avec le client
 
-Tout est dans `docs/client/`. On envoie trois fichiers au client environ deux semaines avant l'événement :
+Tout est dans `docs/client/`. Le client reçoit **une seule page** : `Transcr8_Guide_preparation_client.pdf` (ou `Transcr8_Client_preparation_guide.pdf` en anglais). On lui demande un courriel, environ une semaine avant l'événement, avec ce qu'il a déjà :
+1. la liste des intervenants (le programme suffit) ;
+2. les mots difficiles (une liste, ou les présentations telles quelles) ;
+3. son logo.
 
-| Fichier | Rôle |
-|---|---|
-| `Transcr8_Guide_preparation_client.pdf` (ou `Transcr8_Client_preparation_guide.pdf` en anglais) | Le guide de 4 pages : quoi rassembler, comment, et le calendrier |
-| `Transcr8_Preparation.xlsx` | Le classeur à remplir : événement, intervenants, lexique. Il se recrée aussi par **Cerveau > Créer le classeur de préparation client…** |
-| `docs/Fiche_conferencier_Transcr8.pdf` | La fiche que le client transmet aux conférenciers : le texte à lire et les consignes |
+Tout est facultatif. **Les voix s'enregistrent sur place au test de son**, avec **Cerveau > Enregistrer un intervenant au micro** : 30 secondes par personne, à travers la console. C'est aussi ce qui donne la meilleure reconnaissance.
 
-Le client renvoie **un seul dossier** :
+Pour les gros événements, on peut proposer en plus le classeur `Transcr8_Preparation.xlsx`, facultatif. On peut alors ranger ce que le client envoie dans un dossier :
 
 ```
 Organisation_Evenement/
-  Transcr8_Preparation.xlsx
-  Voix/NOM_Prenom.m4a …
+  Transcr8_Preparation.xlsx   (facultatif)
+  Voix/NOM_Prenom.m4a …       (facultatif)
   Logo/logo.png
   Documents/   (programme, présentations, glossaire)
 ```
