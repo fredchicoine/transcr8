@@ -164,6 +164,14 @@ def parse_transcript(text: str) -> dict:
         m = re.search(r"je suis\s+(.+?)\.", t, re.I)
         if m:
             out["role"] = m.group(1).strip(" ,")
+    if not out["role"]:   # présentation en anglais : « I am/I'm [title] at [organization]. »
+        m = re.search(r"\bI(?: am|['’]m)\s+(?:an?\s+|the\s+)?(.+?)\s+(?:at|with|for|of)\s+(.+?)\.", t, re.I)
+        if m:
+            out["role"], out["organization"] = m.group(1).strip(" ,"), m.group(2).strip(" ,")
+    if not out["spelled"]:
+        m = re.search(r"(?:spelled|spelt|that['’]s spelled)\s*:?\s*(.+?)\.\s", t + " ", re.I)
+        if m:
+            out["spelled"] = "".join(re.findall(r"\b([A-Za-z])\b", m.group(1))).upper()
     m = re.search(r"(j['’]accepte que ma voix[^.]*\.|i agree that my voice[^.]*\.)", t, re.I)
     if m:
         out["consent"], out["consent_text"] = True, m.group(1)

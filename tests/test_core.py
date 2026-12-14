@@ -329,3 +329,14 @@ def test_client_pack(tmp_path):
     assert terms[:2] == ["Xarelto", "Apixaban"] and "Julie Bélanger" in terms and "CHUM" in terms
     assert [s.name for s in p.missing_voices()] == ["Marc Roy"]
     assert any("Marc Roy" in w for w in p.warnings)
+
+
+def test_parse_transcript_english():
+    from transcr8.brain.enrollment import parse_transcript
+    r = parse_transcript("My name is Mark Thompson, spelled T-H-O-M-P-S-O-N. I am a hematologist at "
+                         "Jewish General Hospital. I agree that my voice may be used to identify me in transcriptions.")
+    assert r["name"] == "Mark Thompson" and r["spelled"] == "THOMPSON"
+    assert r["role"] == "hematologist" and r["organization"] == "Jewish General Hospital" and r["consent"]
+    r = parse_transcript("Je m'appelle Julie Bélanger, j'épelle : B-É-L-A-N-G-E-R. Je suis cardiologue au CHUM. "
+                         "J'accepte que ma voix soit utilisée pour m'identifier dans les transcriptions.")
+    assert r["name"] == "Julie Bélanger" and r["role"] == "cardiologue" and r["organization"] == "CHUM"
