@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import tempfile
 import threading
 import time
@@ -324,6 +325,9 @@ class MainWindow(QMainWindow):
         about.setMenuRole(QAction.AboutRole)   # placé dans le menu « Transcr8 » sur Mac
         about.triggered.connect(self.about)
         m.addAction(about)
+        a = QAction("Créer un rapport pour le soutien technique…", self)
+        a.triggered.connect(self.support_report)
+        m.addAction(a)
         a = QAction("Fiche d'instructions pour les conférenciers (PDF)…", self)
         a.triggered.connect(self.export_fiche)
         m.addAction(a)
@@ -488,8 +492,41 @@ class MainWindow(QMainWindow):
             self.lag_lbl.setText(f"Délai de transcription : {self.live.lag:.1f} s")
         if self.session is not None and self.ident is not None and self.engine.recording:
             self.ident.save(self.session.dir)
+        self._watch_input()
+        from transcr8.system.support import thermal_state
+        th = thermal_state()
+        if th >= 2 and self.engine.recording:
+            msg = ("Mac très chaud : le texte en direct peut prendre du retard. "
+                   "L'audio est en sécurité, et la passe finale rattrapera tout.")
+            if getattr(self, "_thermal_warned", 0) < th:
+                logging.getLogger("transcr8").warning("Température élevée : état %s, retard %.1f s", th,
+                                                      self.live.lag if self.live else 0)
+                self._thermal_warned = th
+            self.lag_lbl.setText(msg)
+            self.lag_lbl.setStyleSheet("color:#ffb347;")
+        elif getattr(self, "_thermal_warned", 0):
+            self._thermal_warned = 0
+            self.lag_lbl.setStyleSheet("")
         if self._alarm_on:
             QApplication.beep()
+
+    def _watch_input(self):
+        """Carte de son débranchée : alarme, puis reprise automatique dès qu'elle revient."""
+        try:
+            st = self.engine.check_input()
+        except Exception:
+            return
+        if st == "lost":
+            self._alarm_on = True
+            self.alarm.setText("⚠  CARTE DE SON DÉCONNECTÉE — rebranchez-la : l'enregistrement reprendra tout seul")
+            self.alarm.setVisible(True)
+        elif st == "back":
+            self._alarm_on = False
+            self.alarm.setVisible(False)
+            self.status("Carte de son reconnectée. L'enregistrement continue ; la coupure est comblée par du silence.")
+            if self.session and self.engine.recording:
+                self.session.add_marker(self.engine.elapsed, "⚠ Carte de son reconnectée")
+                self.render()
 
     def _on_signal_lost(self, lost: bool):
         self._alarm_on = lost
@@ -1217,6 +1254,22 @@ class MainWindow(QMainWindow):
         self.status(f"« {rec.name} » ajouté au cerveau.")
 
     # ================= Divers =================
+    def support_report(self):
+        from transcr8.system.support import make_report
+        extra = {"recording": self.engine.recording, "reconnects": self.engine.reconnects,
+                 "dropped_blocks": self.engine.meter.dropped_blocks,
+                 "lag": round(self.live.lag, 1) if self.live is not None else None}
+        try:
+            path = make_report(Path.home() / "Desktop", extra)
+        except Exception as e:
+            QMessageBox.warning(self, "Rapport", f"Création impossible : {e}")
+            return
+        QMessageBox.information(self, "Rapport pour le soutien",
+                                f"Le rapport est sur le Bureau :\n{path.name}\n\n"
+                                "Il contient le journal d'activité, les réglages et la configuration du Mac. "
+                                "Aucun audio ni texte de client. Envoyez-le à Captiv8.")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
     def about(self):
         box = QMessageBox(self)
         box.setWindowTitle(f"À propos de {APP_NAME}")

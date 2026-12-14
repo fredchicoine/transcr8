@@ -380,3 +380,47 @@ def test_replace_all_and_clip(tmp_path):
     sf.write(str(tmp_path / "audio_brut.wav"), np.zeros(48000 * 5, "float32"), 48000)
     data, sr = load_clip(tmp_path, 1.0, 2.0)
     assert sr == 48000 and abs(len(data) / sr - 2.2) < 0.01
+
+
+def test_input_watchdog(monkeypatch):
+    import time as _t
+    from types import SimpleNamespace
+
+    from transcr8.audio.engine import AudioEngine
+    from transcr8.config import Settings
+    e = AudioEngine(Settings())
+    e._running, e.recording, e.sr = True, True, 48000
+    events = []
+    e.on_signal_lost = events.append
+    e._in_stream = SimpleNamespace(active=True)
+    e._last_cb = _t.monotonic()
+    assert e.check_input() == "ok"
+    e._last_cb -= 10                                  # plus aucun bloc depuis 10 s : débranchée
+    monkeypatch.setattr(e, "_try_reopen", lambda: False)
+    assert e.check_input() == "lost" and events == [True]
+    monkeypatch.setattr(e, "_try_reopen", lambda: True)
+    assert e.check_input() == "back" and e.reconnects == 1
+    gap = sum(len(e._q.get_nowait()) for _ in range(e._q.qsize())) / 48000
+    assert 9.5 < gap < 11                             # la coupure est comblée par du silence
+
+
+def test_support_report(tmp_path, monkeypatch):
+    import json
+    import zipfile
+    monkeypatch.setenv("TRANSCR8_HOME", str(tmp_path / "home"))
+    from transcr8.config import Settings
+    from transcr8.system import support
+    s = Settings.load()
+    s.remote_token = "secret123"
+    s.save()
+    support.setup_logging()
+    import logging
+    logging.getLogger("transcr8").warning("test du journal")
+    for h in logging.getLogger().handlers:
+        h.flush()
+    p = support.make_report(tmp_path / "out")
+    with zipfile.ZipFile(p) as z:
+        names = z.namelist()
+        reg = json.loads(z.read("reglages.json"))
+    assert "systeme.json" in names and any(n.startswith("logs/") for n in names)
+    assert reg["remote_token"] == "***"

@@ -50,6 +50,9 @@ class AudioEngine:
         self._last_signal = time.monotonic()
         self.on_signal_lost: Callable[[bool], None] | None = None
         self.tap: Callable[[np.ndarray], None] | None = None   # enregistrement d'intervenant
+        self._last_cb = time.monotonic()      # dernier bloc reçu de la carte (chien de garde)
+        self.disconnected = False
+        self.reconnects = 0
 
     # ---------- flux ----------
     def start(self) -> None:
@@ -67,10 +70,7 @@ class AudioEngine:
                                          self.s.chain_compressor, self.s.chain_limiter)
         self.asr_chain = dsp.AsrChain(self.sr)
         self._running = True
-        self._in_stream = sd.InputStream(device=dev.index, channels=self.channel + 1,
-                                         samplerate=self.sr, blocksize=BLOCK, dtype="float32",
-                                         callback=self._in_cb)
-        self._in_stream.start()
+        self._open_input(dev)
         self._worker = threading.Thread(target=self._process_loop, daemon=True, name="audio-dsp")
         self._worker.start()
         self.set_monitor(self.s.monitor_enabled)
@@ -110,7 +110,76 @@ class AudioEngine:
                                            callback=self._out_cb)
         self._out_stream.start()
 
+    def _open_input(self, dev) -> None:
+        import sounddevice as sd
+        self._in_stream = sd.InputStream(device=dev.index, channels=self.channel + 1,
+                                         samplerate=self.sr, blocksize=BLOCK, dtype="float32",
+                                         callback=self._in_cb)
+        self._in_stream.start()
+        self._last_cb = time.monotonic()
+
+    def check_input(self, timeout: float = 3.0) -> str:
+        """Chien de garde, appelé toutes les 2 s : détecte une carte débranchée et la rouvre dès son retour.
+        Retourne "ok", "lost" (déconnectée, on réessaie) ou "back" (reconnectée à l'instant)."""
+        if not self._running:
+            return "ok"
+        st = self._in_stream
+        alive = st is not None and getattr(st, "active", False) and time.monotonic() - self._last_cb < timeout
+        if alive:
+            return "ok"
+        if not self.disconnected:
+            self.disconnected = True
+            self._lost_at = self._last_cb
+            if self.recording and self.on_signal_lost:
+                self.meter.signal_lost = True
+                self.on_signal_lost(True)
+        if self._try_reopen():
+            self.disconnected = False
+            self.reconnects += 1
+            if self.recording:            # silence pour la durée de la coupure : l'audio reste calé sur la vidéo
+                gap = min(time.monotonic() - self._lost_at, 600.0)
+                n = int(gap * self.sr)
+                for i in range(0, n, BLOCK * 8):
+                    try:
+                        self._q.put_nowait(np.zeros(min(BLOCK * 8, n - i), "float32"))
+                    except queue.Full:
+                        break
+            return "back"
+        return "lost"
+
+    def _try_reopen(self) -> bool:
+        import sounddevice as sd
+        from transcr8.audio.devices import find
+        try:
+            if self._in_stream is not None:
+                try:
+                    self._in_stream.abort()
+                    self._in_stream.close()
+                except Exception:
+                    pass
+                self._in_stream = None
+            mon = self._out_stream is not None
+            if mon:
+                try:
+                    self._out_stream.abort()
+                    self._out_stream.close()
+                except Exception:
+                    pass
+                self._out_stream = None
+            sd._terminate()           # PortAudio relit la liste des cartes (carte rebranchée)
+            sd._initialize()
+            dev = find(self.s.input_device, True)
+            if dev is None or (self.s.input_device and dev.name != self.s.input_device):
+                return False          # on attend la même carte, pas une autre
+            self._open_input(dev)
+            if mon or self.s.monitor_enabled:
+                self.set_monitor(self.s.monitor_enabled)
+            return True
+        except Exception:
+            return False
+
     def _in_cb(self, indata, frames, t, status):
+        self._last_cb = time.monotonic()
         try:
             self._q.put_nowait(indata[:, self.channel].copy())
         except queue.Full:

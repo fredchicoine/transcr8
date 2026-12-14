@@ -20,6 +20,8 @@ def _mac_app_name(name: str) -> None:
 
 def main() -> None:
     _mac_app_name("Transcr8")
+    from transcr8.system.support import setup_logging
+    setup_logging()
     from PySide6.QtWidgets import QApplication
 
     from PySide6.QtGui import QIcon
