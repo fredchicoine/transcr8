@@ -45,6 +45,7 @@ STAGE=$(mktemp -d)
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp docs/Fiche_conferencier_Transcr8.pdf "$STAGE/"
+cp companion/Transcr8-Companion.tgz "$STAGE/" 2>/dev/null || true
 hdiutil create -volname "Transcr8" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
 
