@@ -68,6 +68,7 @@ class MainWindow(QMainWindow):
         self._paused = False
         self._stop_armed = 0.0
         self.remote: RemoteServer | None = None
+        self._pending_event: dict = {}
 
         from transcr8.audio.engine import AudioEngine
         self.engine = AudioEngine(self.s)
@@ -296,7 +297,9 @@ class MainWindow(QMainWindow):
             a.triggered.connect(fn)
             m.addAction(a)
         m = mb.addMenu("Cerveau")
-        for text, fn in (("Importer des enregistrements d'intervenants…", self.import_enrollments),
+        for text, fn in (("Importer un dossier client…", self.import_client_pack),
+                         ("Créer le classeur de préparation client…", self.save_client_template),
+                         ("Importer des enregistrements d'intervenants…", self.import_enrollments),
                          ("Enregistrer un intervenant au micro…", self.record_enrollment),
                          ("Voix enregistrées…", lambda: VoicesDialog(self.brain, self).exec()),
                          ("Lexiques…", lambda: LexiconDialog(self.brain, self).exec()),
@@ -493,10 +496,13 @@ class MainWindow(QMainWindow):
         if self.engine.recording:
             return False
         if auto:   # télécommande : pas de fenêtre, titre daté, renommable ensuite
-            v = {"title": time.strftime("Session %Y-%m-%d %Hh%M"), "client": "", "place": "",
+            ev = self._pending_event
+            v = {"title": ev.get("title") or time.strftime("Session %Y-%m-%d %Hh%M"),
+                 "client": ev.get("client", ""), "place": ev.get("place", ""),
                  "language": self.s.language, "lexicons": list(self.s.active_lexicons)}
         else:
-            dlg = NewSessionDialog(sorted(self.brain.lexicons), self.s.active_lexicons, self.s.language, self)
+            dlg = NewSessionDialog(sorted(self.brain.lexicons), self.s.active_lexicons, self.s.language, self,
+                                   defaults=self._pending_event)
             if not dlg.exec():
                 return False
             v = dlg.values()
@@ -1010,6 +1016,81 @@ class MainWindow(QMainWindow):
                                                 "Audio (*.wav *.mp3 *.m4a *.aiff *.aif *.flac *.caf)")
         for f in files:
             self._analyze_enrollment(Path(f))
+
+    def save_client_template(self):
+        from transcr8.brain.client_pack import make_template
+        path, _ = QFileDialog.getSaveFileName(self, "Classeur de préparation client",
+                                              str(Path.home() / "Desktop" / "Transcr8_Preparation.xlsx"),
+                                              "Excel (*.xlsx)")
+        if path:
+            make_template(Path(path))
+            self.status(f"Classeur créé : {Path(path).name} — à envoyer au client avec le guide.")
+
+    def import_client_pack(self):
+        from transcr8.brain.client_pack import read_pack
+        d = QFileDialog.getExistingDirectory(self, "Dossier reçu du client", str(Path.home() / "Downloads"))
+        if not d:
+            return
+        pack = read_pack(Path(d))
+        box = QMessageBox(self)
+        box.setWindowTitle("Dossier client")
+        box.setText("Voici ce que Transcr8 a trouvé :")
+        box.setInformativeText(pack.summary() + "\n\nTout importer ?")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        if box.exec() != QMessageBox.Yes:
+            return
+        terms = pack.all_terms()
+        self.brain.add_terms(pack.lexicon_name, terms)
+        self.brain.add_terms("Noms des intervenants", [s.name for s in pack.speakers])
+        if pack.lexicon_name not in self.s.active_lexicons:
+            self.s.active_lexicons.append(pack.lexicon_name)
+        if pack.logo:
+            import shutil
+            from transcr8.config import app_support_dir
+            dst = app_support_dir() / "logos" / f"{pack.client}{pack.logo.suffix.lower()}".replace("/", "-")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(pack.logo, dst)
+            self.s.client_logos[pack.client] = str(dst)
+        lang = pack.language_code()
+        self.s.language = lang if lang != "auto" else self.s.language
+        self._pending_event = {"title": pack.event.get("title", ""), "client": pack.client,
+                               "place": pack.event.get("place", "")}
+        self.s.save()
+        msg = f"{pack.client} : {len(terms)} termes ajoutés au lexique « {pack.lexicon_name} »."
+        if pack.voices:
+            if self.live_backend is None:
+                msg += " Les voix seront à importer quand les modèles seront chargés (Cerveau > Importer des enregistrements)."
+            else:
+                msg += f" Analyse de {len(pack.voices)} voix…"
+                self._analyze_many(pack.voices, pack.speakers)
+        self.status(msg)
+
+    def _analyze_many(self, paths: list[Path], speakers: list):
+        """Analyse les voix une à une ; le classeur fait foi pour l'orthographe, la fonction et l'organisation."""
+        from transcr8.brain.client_pack import _norm
+
+        def match(p: Path):
+            st = _norm(p.stem)
+            for sp in speakers:
+                if _norm(sp.last) and _norm(sp.last) in st and _norm(sp.first) in st:
+                    return sp
+            return None
+
+        def work():
+            from transcr8.brain.enrollment import enroll_file
+            for p in paths:
+                try:
+                    res = enroll_file(p, self.live_backend)
+                    sp = match(p)
+                    if sp:
+                        res.name = sp.name
+                        res.role = sp.role or res.role
+                        res.organization = sp.organization or res.organization
+                        res.name_mismatch = False
+                    self.bridge.enrollment.emit(res, str(p))
+                except Exception as e:
+                    self.bridge.status.emit(f"{p.name} : analyse impossible ({e})")
+        threading.Thread(target=work, daemon=True).start()
 
     def record_enrollment(self):
         if self.engine._in_stream is None:

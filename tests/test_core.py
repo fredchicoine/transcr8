@@ -297,3 +297,35 @@ def test_export_english_labels(tmp_path):
     t = p.read_text()
     assert "Question from the floor 2" in t and "Q&A BEGINS" in t and "SPEAKERS" in t and "Duration" in t
     assert "Durée" not in t and i18n.LANG == "fr"
+
+
+def test_client_pack(tmp_path):
+    from openpyxl import load_workbook
+
+    from transcr8.brain.client_pack import SHEET_EVENT, SHEET_LEX, SHEET_SPK, make_template, read_pack
+    d = tmp_path / "ACME_Colloque"
+    wbp = make_template(d / "Transcr8_Preparation.xlsx")
+    wb = load_workbook(wbp)
+    ev = wb[SHEET_EVENT]
+    ev["B6"], ev["B7"], ev["B10"] = "ACME Santé", "Colloque 2026", "fr+en"
+    sp = wb[SHEET_SPK]
+    for c, v in zip("ABCDEFGH", ["Julie", "Bélanger", "Cardiologue", "CHUM", "fr", "", "oui", "oui"]):
+        sp[f"{c}7"] = v
+    for c, v in zip("ABCDEFGH", ["Marc", "Roy", "", "", "en", "", "non", "non"]):
+        sp[f"{c}8"] = v
+    wb[SHEET_LEX]["A9"] = "Xarelto"
+    wb.save(wbp)
+    (d / "Voix").mkdir()
+    (d / "Voix" / "BELANGER_Julie.m4a").write_bytes(b"x")
+    (d / "Logo").mkdir()
+    (d / "Logo" / "logo_acme.png").write_bytes(b"x")
+    (d / "glossaire.txt").write_text("Apixaban\n# commentaire\nXarelto\n", "utf-8")
+    p = read_pack(d)
+    assert p.client == "ACME Santé" and p.event["title"] == "Colloque 2026"
+    assert [s.name for s in p.speakers] == ["Julie Bélanger", "Marc Roy"]
+    assert p.language_code() == "auto"
+    assert len(p.voices) == 1 and p.logo.name == "logo_acme.png"
+    terms = p.all_terms()
+    assert terms[:2] == ["Xarelto", "Apixaban"] and "Julie Bélanger" in terms and "CHUM" in terms
+    assert [s.name for s in p.missing_voices()] == ["Marc Roy"]
+    assert any("Marc Roy" in w for w in p.warnings)

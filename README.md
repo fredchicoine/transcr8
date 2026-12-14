@@ -172,6 +172,42 @@ cd companion/captiv8-transcr8 && npm install && npm run package
 
 ---
 
+## Préparer un événement avec le client
+
+Tout est dans `docs/client/`. On envoie trois fichiers au client environ deux semaines avant l'événement :
+
+| Fichier | Rôle |
+|---|---|
+| `Transcr8_Guide_preparation_client.pdf` (ou `Transcr8_Client_preparation_guide.pdf` en anglais) | Le guide de 4 pages : quoi rassembler, comment, et le calendrier |
+| `Transcr8_Preparation.xlsx` | Le classeur à remplir : événement, intervenants, lexique. Il se recrée aussi par **Cerveau > Créer le classeur de préparation client…** |
+| `docs/Fiche_conferencier_Transcr8.pdf` | La fiche que le client transmet aux conférenciers : le texte à lire et les consignes |
+
+Le client renvoie **un seul dossier** :
+
+```
+Organisation_Evenement/
+  Transcr8_Preparation.xlsx
+  Voix/NOM_Prenom.m4a …
+  Logo/logo.png
+  Documents/   (programme, présentations, glossaire)
+```
+
+**Cerveau > Importer un dossier client…** charge tout en une fois :
+- **Le lexique** « Client — Nom », activé automatiquement. Il contient les termes du classeur, les glossaires du dossier (fichiers nommés *lexique*, *glossaire* ou *glossary*), les noms des intervenants, leurs organisations et le nom du client.
+- **Le logo**, mémorisé pour ce client. Il est proposé automatiquement à l'export.
+- **Le titre, le client et le lieu**, pré-remplis dans la prochaine nouvelle session.
+- **Les voix**, analysées une à une. Le classeur fait foi pour l'orthographe des noms, les fonctions et les organisations. Il reste à valider chaque fiche.
+
+Le résumé avant l'import indique les **voix manquantes**, à enregistrer au test de son, et les refus de consentement.
+
+Pour regénérer les PDF et le classeur :
+
+```bash
+python docs/client/make_guide.py
+```
+
+---
+
 ## Le cerveau
 
 Il est conservé dans `~/Library/Application Support/Transcr8/cerveau/`.

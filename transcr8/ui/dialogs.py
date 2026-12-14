@@ -28,7 +28,8 @@ def _buttons(dlg: QDialog, ok_text: str = "OK") -> QDialogButtonBox:
 
 
 class NewSessionDialog(QDialog):
-    def __init__(self, lexicons: list[str], active: list[str], language: str, parent=None):
+    def __init__(self, lexicons: list[str], active: list[str], language: str, parent=None,
+                 defaults: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("Nouvelle session")
         self.setMinimumWidth(460)
@@ -55,6 +56,10 @@ class NewSessionDialog(QDialog):
         f.addRow("Lieu", self.place)
         f.addRow("Langue", self.lang)
         f.addRow("Lexiques actifs", self.lex)
+        d = defaults or {}   # pré-rempli par le dernier dossier client importé
+        self.title.setText(d.get("title", ""))
+        self.client.setText(d.get("client", ""))
+        self.place.setText(d.get("place", ""))
         f.addRow(_buttons(self, "Créer"))
 
     def values(self) -> dict:
