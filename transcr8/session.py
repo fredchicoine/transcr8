@@ -104,6 +104,34 @@ class Session:
             sp.is_unknown = False
         self.save(force=True)
 
+    @staticmethod
+    def _pattern(find: str, case: bool, whole: bool):
+        import re
+        pat = re.escape(find.strip())
+        if whole:
+            pat = rf"(?<!\w){pat}(?!\w)"
+        return re.compile(pat, 0 if case else re.IGNORECASE)
+
+    def count_matches(self, find: str, case: bool = False, whole: bool = True) -> int:
+        if not find.strip():
+            return 0
+        rx = self._pattern(find, case, whole)
+        return sum(len(rx.findall(s.text)) for s in self.segments)
+
+    def replace_all(self, find: str, repl: str, case: bool = False, whole: bool = True) -> int:
+        """Remplace partout dans le texte verbatim (l'épuré suit). Retourne le nombre de remplacements."""
+        if not find.strip():
+            return 0
+        rx = self._pattern(find, case, whole)
+        n = 0
+        with self._lock:
+            for s in self.segments:
+                new, k = rx.subn(repl.replace("\\", "\\\\"), s.text)
+                if k:
+                    s.text, s.edited, n = new, True, n + k
+        self.save(force=True)
+        return n
+
     def merge_speakers(self, keep: str, absorb: str) -> None:
         """Fusionne deux intervenants (quand une même personne a été séparée)."""
         with self._lock:

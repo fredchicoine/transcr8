@@ -363,3 +363,20 @@ def test_find_intro():
                  "Bonjour Julie Bélanger, merci pour la présentation.", "I'm wondering whether the dose matters.",
                  "Je suis la présidente du comité.", "Thank you Doctor Smith. My question is about dosage."]:
         assert find_intro(text) is None, text
+
+
+def test_replace_all_and_clip(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from transcr8.audio.playback import load_clip
+    from transcr8.session import Segment, Session
+    s = Session(tmp_path, "T")
+    s.add_segment(Segment(0, 2, "On prescrit du zarelto, puis Zarelto encore.", "a"))
+    s.add_segment(Segment(2, 4, "Le zarelto, encore.", "a"))
+    assert s.count_matches("zarelto") == 3
+    assert s.replace_all("zarelto", "Xarelto") == 3
+    assert s.segments[0].text == "On prescrit du Xarelto, puis Xarelto encore." and s.segments[0].edited
+    sf.write(str(tmp_path / "audio_brut.wav"), np.zeros(48000 * 5, "float32"), 48000)
+    data, sr = load_clip(tmp_path, 1.0, 2.0)
+    assert sr == 48000 and abs(len(data) / sr - 2.2) < 0.01

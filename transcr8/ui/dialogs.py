@@ -72,9 +72,10 @@ class NewSessionDialog(QDialog):
 class SegmentDialog(QDialog):
     """Modifier un passage : texte, intervenant, et apprendre une correction."""
 
-    def __init__(self, seg, speakers: list, parent=None):
+    def __init__(self, seg, speakers: list, parent=None, play=None):
         super().__init__(parent)
         self.setWindowTitle("Modifier le passage")
+        self._play = play
         self.setMinimumWidth(560)
         v = QVBoxLayout(self)
         self.text = QPlainTextEdit(seg.text)
@@ -86,6 +87,19 @@ class SegmentDialog(QDialog):
         f = QFormLayout()
         f.addRow("Intervenant", self.speaker)
         v.addLayout(f)
+        if play is not None:
+            row = QHBoxLayout()
+            b = QPushButton("▶  Écouter le passage   (⌘ R)")
+            b.clicked.connect(lambda: self._play(False))
+            b.setShortcut("Ctrl+R")
+            s = QPushButton("■  Arrêter")
+            s.clicked.connect(lambda: self._play(True))
+            row.addWidget(b)
+            row.addWidget(s)
+            row.addStretch(1)
+            v.addLayout(row)
+            if seg.flagged:          # passage douteux : on l'entend tout de suite
+                QTimer.singleShot(250, lambda: self._play(False))
         v.addWidget(QLabel("Texte (verbatim) — le mode épuré est recalculé automatiquement :"))
         v.addWidget(self.text)
         box = QHBoxLayout()
@@ -101,6 +115,11 @@ class SegmentDialog(QDialog):
         v.addWidget(QLabel("La correction apprise sera appliquée partout, dans cette session et les suivantes.",
                            objectName="muted"))
         v.addWidget(_buttons(self, "Enregistrer"))
+
+    def done(self, r):
+        if self._play is not None:
+            self._play(True)
+        super().done(r)
 
     def values(self) -> dict:
         return {"text": self.text.toPlainText().strip(), "speaker": self.speaker.currentData(),
@@ -588,3 +607,39 @@ class RemoteDialog(QDialog):
         self.s.remote_lan = self.lan.isChecked()
         self.s.remote_token = self.token.text()
         self.s.save()
+
+
+class FindReplaceDialog(QDialog):
+    """Rechercher et remplacer dans toute la session (avec option d'apprentissage)."""
+
+    def __init__(self, count_fn, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Rechercher et remplacer")
+        self.setMinimumWidth(460)
+        self._count = count_fn
+        f = QFormLayout(self)
+        self.find = QLineEdit()
+        self.repl = QLineEdit()
+        self.case = QCheckBox("Respecter les majuscules")
+        self.whole = QCheckBox("Mot entier")
+        self.whole.setChecked(True)
+        self.learn = QCheckBox("Apprendre la correction (sessions suivantes aussi)")
+        self.info = QLabel(objectName="muted")
+        f.addRow("Rechercher", self.find)
+        f.addRow("Remplacer par", self.repl)
+        f.addRow(self.whole)
+        f.addRow(self.case)
+        f.addRow(self.learn)
+        f.addRow(self.info)
+        for w in (self.find.textChanged, self.case.toggled, self.whole.toggled):
+            w.connect(self._update)
+        f.addRow(_buttons(self, "Tout remplacer"))
+        self._update()
+
+    def _update(self):
+        n = self._count(self.find.text(), self.case.isChecked(), self.whole.isChecked()) if self.find.text() else 0
+        self.info.setText(f"{n} passage(s) trouvé(s)" if self.find.text() else "")
+
+    def values(self) -> dict:
+        return {"find": self.find.text(), "replace": self.repl.text(), "case": self.case.isChecked(),
+                "whole": self.whole.isChecked(), "learn": self.learn.isChecked()}

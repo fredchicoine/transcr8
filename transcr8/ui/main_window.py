@@ -27,7 +27,7 @@ from transcr8.system.mac import SleepGuard, free_bytes
 from transcr8.remote import RemoteServer
 from transcr8.ui.dialogs import (CorrectionsDialog, EnrollmentReviewDialog, ExportDialog,
                                  LexiconDialog, NewSessionDialog, RecordEnrollmentDialog,
-                                 RemoteDialog, SegmentDialog, SpeakerDialog, VoicesDialog)
+                                 FindReplaceDialog, RemoteDialog, SegmentDialog, SpeakerDialog, VoicesDialog)
 from transcr8.ui.widgets import Led, VuMeter
 
 MARKERS = [("F1", "Début période de questions"), ("F2", "Fin période de questions"),
@@ -296,6 +296,11 @@ class MainWindow(QMainWindow):
                 a.setShortcut(sc)
             a.triggered.connect(fn)
             m.addAction(a)
+        m = mb.addMenu("Édition")
+        a = QAction("Rechercher et remplacer…", self)
+        a.setShortcut("Ctrl+F")
+        a.triggered.connect(self.find_replace)
+        m.addAction(a)
         m = mb.addMenu("Cerveau")
         for text, fn in (("Importer un dossier client…", self.import_client_pack),
                          ("Créer le classeur de préparation client…", self.save_client_template),
@@ -770,7 +775,16 @@ class MainWindow(QMainWindow):
         seg = self.session.find_segment(sid)
         if seg is None:
             return
-        dlg = SegmentDialog(seg, list(self.session.speakers.values()), self)
+        def play(stop: bool):
+            from transcr8.audio import playback
+            if stop:
+                playback.stop()
+                return
+            try:
+                playback.play(self.session.dir, seg.start, seg.end, self.s.monitor_device)
+            except Exception as e:
+                self.status(f"Écoute impossible : {e}")
+        dlg = SegmentDialog(seg, list(self.session.speakers.values()), self, play=play)
         if not dlg.exec():
             return
         v = dlg.values()
@@ -786,6 +800,19 @@ class MainWindow(QMainWindow):
         seg.flagged = False
         self.session.save(force=True)
         self.render()
+
+    def find_replace(self):
+        if self.session is None:
+            return
+        dlg = FindReplaceDialog(self.session.count_matches, self)
+        if not dlg.exec():
+            return
+        v = dlg.values()
+        n = self.session.replace_all(v["find"], v["replace"], v["case"], v["whole"])
+        if v["learn"] and v["find"].strip() and v["replace"].strip():
+            self.brain.learn(v["find"].strip(), v["replace"].strip())
+        self.render()
+        self.status(f"{n} remplacement(s)." + (" Correction apprise." if v["learn"] else ""))
 
     def rename_speaker(self, sid: str):
         sp = self.session.speaker(sid) if self.session else None
