@@ -24,9 +24,10 @@ from transcr8.export.writers import ExportOptions, export, tc
 from transcr8.session import Marker, STATE_FINAL, STATE_RECORDING, STATE_STOPPED, Session, new_session_dir
 from transcr8.speakers.identifier import SpeakerIdentifier, Voice
 from transcr8.system.mac import SleepGuard, free_bytes
+from transcr8.remote import RemoteServer
 from transcr8.ui.dialogs import (CorrectionsDialog, EnrollmentReviewDialog, ExportDialog,
                                  LexiconDialog, NewSessionDialog, RecordEnrollmentDialog,
-                                 SegmentDialog, SpeakerDialog, VoicesDialog)
+                                 RemoteDialog, SegmentDialog, SpeakerDialog, VoicesDialog)
 from transcr8.ui.widgets import Led, VuMeter
 
 MARKERS = [("F1", "Début période de questions"), ("F2", "Fin période de questions"),
@@ -44,6 +45,7 @@ class Bridge(QObject):
     models_ready = Signal(str)
     enrollment = Signal(object, str)
     stopped = Signal()
+    remote = Signal(object)
 
 
 class MainWindow(QMainWindow):
@@ -62,6 +64,10 @@ class MainWindow(QMainWindow):
         self._colors: dict[str, str] = {}
         self._alarm_on = False
         self._cancel_final = False
+        self._questions = False
+        self._paused = False
+        self._stop_armed = 0.0
+        self.remote: RemoteServer | None = None
 
         from transcr8.audio.engine import AudioEngine
         self.engine = AudioEngine(self.s)
@@ -76,6 +82,7 @@ class MainWindow(QMainWindow):
         self._load_models_async()
         self._restart_input()
         QTimer.singleShot(400, self._check_recovery)
+        self._start_remote()
         gone = self.brain.purge_expired()
         if gone:
             self.status(f"Voix expirées supprimées : {', '.join(gone)}")
@@ -297,6 +304,10 @@ class MainWindow(QMainWindow):
             a = QAction(text, self)
             a.triggered.connect(fn)
             m.addAction(a)
+        m = mb.addMenu("Télécommande")
+        a = QAction("Stream Deck / Companion…", self)
+        a.triggered.connect(self.remote_dialog)
+        m.addAction(a)
         m = mb.addMenu("Aide")
         about = QAction(f"À propos de {APP_NAME}", self)
         about.setMenuRole(QAction.AboutRole)   # placé dans le menu « Transcr8 » sur Mac
@@ -316,6 +327,7 @@ class MainWindow(QMainWindow):
         b.models_ready.connect(self.status)
         b.enrollment.connect(self._review_enrollment)
         b.stopped.connect(self._after_stop)
+        b.remote.connect(self._run_remote_job, Qt.QueuedConnection)
         self.rec.toggled.connect(self._toggle_rec)
         self.dev.currentIndexChanged.connect(self._on_device)
         self.chan.currentIndexChanged.connect(self._restart_input)
@@ -477,13 +489,17 @@ class MainWindow(QMainWindow):
             self.render()
 
     # ================= Session =================
-    def new_session(self) -> bool:
+    def new_session(self, auto: bool = False) -> bool:
         if self.engine.recording:
             return False
-        dlg = NewSessionDialog(sorted(self.brain.lexicons), self.s.active_lexicons, self.s.language, self)
-        if not dlg.exec():
-            return False
-        v = dlg.values()
+        if auto:   # télécommande : pas de fenêtre, titre daté, renommable ensuite
+            v = {"title": time.strftime("Session %Y-%m-%d %Hh%M"), "client": "", "place": "",
+                 "language": self.s.language, "lexicons": list(self.s.active_lexicons)}
+        else:
+            dlg = NewSessionDialog(sorted(self.brain.lexicons), self.s.active_lexicons, self.s.language, self)
+            if not dlg.exec():
+                return False
+            v = dlg.values()
         self.s.language, self.s.active_lexicons = v["language"], v["lexicons"]
         self.s.save()
         d = new_session_dir(Path(self.s.output_dir), v["title"])
@@ -492,6 +508,7 @@ class MainWindow(QMainWindow):
         self.session.save(force=True)
         self._make_identifier()
         self._colors.clear()
+        self._questions = self._paused = False
         self.render()
         return True
 
@@ -548,15 +565,27 @@ class MainWindow(QMainWindow):
                 return
             self._stop_recording()
 
-    def _start_recording(self) -> bool:
+    def _start_problem(self) -> str | None:
+        if self.engine.recording:
+            return "Déjà en enregistrement."
+        if not self.rec.isEnabled():
+            return "Fin de la session précédente en cours."
         if self.live_backend is None:
-            QMessageBox.warning(self, "Modèles", "Les modèles de transcription ne sont pas encore chargés.")
-            return False
+            return "Les modèles de transcription ne sont pas encore chargés."
         if self._in_stream_missing():
-            QMessageBox.warning(self, "Entrée audio", "Aucune entrée audio active. Vérifiez la carte de son.")
+            return "Aucune entrée audio active. Vérifiez la carte de son."
+        return None
+
+    def _start_recording(self, auto: bool = False) -> bool:
+        err = self._start_problem()
+        if err:
+            if auto:
+                self.status(f"Télécommande : {err}")
+            else:
+                QMessageBox.warning(self, "Enregistrement", err)
             return False
         if self.session is None or self.session.segments or self.session.state != STATE_STOPPED:
-            if not self.new_session():
+            if not self.new_session(auto=auto):
                 return False
         from transcr8.pipeline import LiveTranscriber
         self.session.state = STATE_RECORDING
@@ -788,6 +817,14 @@ class MainWindow(QMainWindow):
     def add_marker(self, label: str):
         if self.session is None:
             return
+        if label == MARKERS[0][1]:
+            self._questions = True
+        elif label == MARKERS[1][1]:
+            self._questions = False
+        elif label == MARKERS[2][1]:
+            self._paused = True
+        elif label == MARKERS[3][1]:
+            self._paused = False
         t = self.engine.elapsed if self.engine.recording else self.session.duration
         self.session.add_marker(t, label)
         self.render()
@@ -796,6 +833,133 @@ class MainWindow(QMainWindow):
         text, ok = QInputDialog.getText(self, "Note", "Note à insérer (ex. diapo 12) :")
         if ok and text.strip():
             self.add_marker(f"[{text.strip()}]")
+
+    # ================= Télécommande =================
+    def _start_remote(self):
+        if self.remote:
+            self.remote.stop()
+            self.remote = None
+        if not self.s.remote_enabled:
+            return
+        try:
+            self.remote = RemoteServer(self._remote_call, self._remote_status_safe, self.s.remote_port,
+                                       self.s.remote_lan, self.s.remote_token)
+            self.remote.start()
+        except (OSError, ValueError) as e:
+            self.remote = None
+            self.status(f"Télécommande indisponible (port {self.s.remote_port}) : {e}")
+
+    def remote_dialog(self):
+        dlg = RemoteDialog(self.s, self)
+        if dlg.exec():
+            dlg.apply()
+            self._start_remote()
+            self.status("Télécommande active." if self.remote else "Télécommande désactivée.")
+
+    def _remote_call(self, name: str, params: dict) -> dict:
+        """Fil du serveur → fil de l'interface, avec attente du résultat."""
+        job = {"fn": lambda: self._remote_action(name, params), "done": threading.Event()}
+        self.bridge.remote.emit(job)
+        if not job["done"].wait(5):
+            raise TimeoutError("l'application ne répond pas")
+        if "error" in job:
+            raise job["error"]
+        return job["result"]
+
+    def _remote_status_safe(self) -> dict:
+        job = {"fn": self.remote_status, "done": threading.Event()}
+        self.bridge.remote.emit(job)
+        if not job["done"].wait(2):
+            return {"app": APP_NAME, "busy": True}
+        return job.get("result", {"app": APP_NAME, "busy": True})
+
+    def _run_remote_job(self, job):
+        try:
+            job["result"] = job["fn"]()
+        except Exception as e:
+            job["error"] = e
+        finally:
+            job["done"].set()
+
+    def _set_rec_button(self, on: bool):
+        self.rec.blockSignals(True)
+        self.rec.setChecked(on)
+        self.rec.blockSignals(False)
+
+    def _remote_action(self, name: str, p: dict) -> dict:
+        armed = time.monotonic() - self._stop_armed < 3
+        if name == "rec_toggle":
+            name = "rec_stop" if self.engine.recording else "rec_start"
+        if name == "rec_start":
+            if self._start_recording(auto=True):
+                self._set_rec_button(True)
+                return {"message": "Enregistrement démarré"}
+            return {"ok": False, "message": self._start_problem() or "Impossible de démarrer"}
+        if name == "rec_stop":
+            if not self.engine.recording:
+                return {"ok": False, "message": "Pas d'enregistrement en cours"}
+            if str(p.get("confirm", "")).lower() in ("1", "true") or armed:
+                self._stop_armed = 0.0
+                self._set_rec_button(False)
+                self._stop_recording()
+                return {"message": "Enregistrement arrêté"}
+            self._stop_armed = time.monotonic()
+            self.status("Télécommande : appuyez de nouveau dans les 3 s pour arrêter.")
+            return {"armed": True, "message": "Appuyez encore pour arrêter"}
+        if self.session is None and name in ("questions_start", "questions_end", "questions_toggle", "pause",
+                                             "resume", "pause_toggle", "next_speaker", "note"):
+            return {"ok": False, "message": "Aucune session"}
+        if name == "questions_toggle":
+            name = "questions_end" if self._questions else "questions_start"
+        if name == "pause_toggle":
+            name = "resume" if self._paused else "pause"
+        idx = {"questions_start": 0, "questions_end": 1, "pause": 2, "resume": 3, "next_speaker": 4}
+        if name in idx:
+            self.add_marker(MARKERS[idx[name]][1])
+            return {"message": MARKERS[idx[name]][1]}
+        if name == "note":
+            text = str(p.get("text", "")).strip()
+            if not text:
+                return {"ok": False, "message": "Texte de note vide"}
+            self.add_marker(f"[{text[:200]}]")
+            return {"message": "Note ajoutée"}
+        if name == "mute_alarm":
+            self._alarm_on = False
+            return {"message": "Alarme coupée"}
+        if name == "monitor_toggle":
+            self.mon_on.setChecked(not self.mon_on.isChecked())
+            return {"message": "Écoute " + ("active" if self.mon_on.isChecked() else "coupée")}
+        if name == "view_toggle":
+            self.mode.setCurrentIndex(1 - self.mode.currentIndex())
+            return {"message": self.mode.currentText()}
+        return {"ok": False, "message": "Action non prise en charge"}
+
+    def remote_status(self) -> dict:
+        s = self.session
+        rec = bool(self.engine.recording)
+        speaker = ""
+        if s and s.segments:
+            sp = s.speakers.get(s.segments[-1].speaker)
+            speaker = sp.name if sp else ""
+        el = self.engine.elapsed if rec else (s.duration if s else 0.0)
+        return {
+            "app": APP_NAME, "version": __version__,
+            "ready": self.live_backend is not None,
+            "recording": rec,
+            "stop_armed": rec and time.monotonic() - self._stop_armed < 3,
+            "stopping": not self.rec.isEnabled(),
+            "elapsed": round(el, 1), "elapsed_tc": tc(el),
+            "questions": self._questions, "paused": self._paused,
+            "signal_lost": self.alarm.isVisible(),
+            "alarm": self._alarm_on,
+            "monitor": self.mon_on.isChecked(),
+            "view": self.mode.currentData(),
+            "session": s.title if s else "",
+            "speaker": speaker,
+            "speakers": len({x.speaker for x in s.segments}) if s else 0,
+            "level_dbfs": round(float(self.engine.meter.raw_rms), 1),
+            "lag": round(self.live.lag, 1) if (self.live is not None and rec) else 0.0,
+        }
 
     # ================= Export =================
     def export_dialog(self):
@@ -912,6 +1076,8 @@ class MainWindow(QMainWindow):
                 self.session.state = STATE_STOPPED
                 self.session.save(force=True)
         self._cancel_final = True
+        if self.remote:
+            self.remote.stop()
         self.sleep.stop()
         self.engine.stop()
         self.s.save()

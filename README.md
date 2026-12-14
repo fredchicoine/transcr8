@@ -129,6 +129,49 @@ Les voix inconnues sont nommées **« Question de la salle 1, 2… »**.
 
 ---
 
+## Stream Deck (Bitfocus Companion)
+
+L'opérateur peut piloter Transcr8 depuis un Stream Deck, sans toucher au Mac.
+
+**Installer le module (une seule fois)**
+1. L'installateur dépose `Transcr8-Companion.tgz` sur le Bureau. Il se trouve aussi dans le dossier `companion/` du code.
+2. Dans Companion (version 4 recommandée) : onglet **Modules**, puis **Import module package**. Choisissez `Transcr8-Companion.tgz`.
+3. Onglet **Connections** : ajoutez **Captiv8 Transcr8**.
+   - Si Companion tourne sur le même Mac : hôte `127.0.0.1`, port `8765`.
+4. Onglet **Buttons**, puis **Presets → Transcr8** : glissez les boutons sur le Stream Deck.
+
+**Dans Transcr8**, menu **Télécommande → Stream Deck / Companion…**
+- La télécommande est active par défaut. Elle n'écoute que ce Mac.
+- Si Companion tourne sur un autre ordinateur, cochez « Autoriser un autre ordinateur ». Recopiez ensuite l'adresse IP et le **jeton** affichés dans la connexion Companion.
+
+**Les boutons**
+
+| Bouton | Effet | Couleur |
+|---|---|---|
+| ● REC | Démarre tout de suite, sans fenêtre (la session est datée et se renomme ensuite). Pour arrêter : **2 appuis en 3 s**. | rouge en cours, orange « CONFIRMER ? » |
+| QUESTIONS | Début ou fin de la période de questions | jaune pendant les questions |
+| PAUSE | Pause ou reprise | bleu |
+| CONFÉ SUIVANT | Marqueur « Conférencier suivant » | |
+| NOTE | Insère une note (texte réglable, ex. « Diapo ») | |
+| ALARME OFF | Coupe le bip de perte de signal | rouge si perte de signal |
+| CASQUE / VERBATIM | Écoute on/off, affichage épuré ou verbatim | |
+| État, Intervenant, Niveau | Affichage seulement : durée, intervenant en cours, niveau d'entrée | |
+
+Variables utilisables sur n'importe quel bouton : `$(transcr8:elapsed)`, `$(transcr8:state)`, `$(transcr8:speaker)`, `$(transcr8:session)`, `$(transcr8:level)`, `$(transcr8:last_message)`.
+
+**Sans le module** (module « Generic HTTP » ou autre logiciel) : faites des requêtes `GET` ou `POST` sur `http://127.0.0.1:8765/api/action/<action>`.
+- Actions : `rec_start`, `rec_stop`, `rec_toggle`, `questions_toggle`, `questions_start`, `questions_end`, `pause_toggle`, `pause`, `resume`, `next_speaker`, `note?text=…`, `mute_alarm`, `monitor_toggle`, `view_toggle`.
+- L'état complet est à `GET /api/status`.
+- En réseau, ajoutez `?token=…`.
+
+**Reconstruire le module** (développeurs) :
+
+```bash
+cd companion/captiv8-transcr8 && npm install && npm run package
+```
+
+---
+
 ## Le cerveau
 
 Il est conservé dans `~/Library/Application Support/Transcr8/cerveau/`.

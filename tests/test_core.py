@@ -246,3 +246,40 @@ def test_accent_from_logo(tmp_path):
     grey = tmp_path / "g.png"
     Image.new("RGB", (50, 50), (128, 128, 128)).save(grey)
     assert accent_from_logo(str(grey)) == CAPTIV8_RED   # logo sans couleur : rouge Captiv8
+
+
+def test_remote_server():
+    import json
+    import socket
+    import urllib.error
+    import urllib.request
+
+    from transcr8.remote import RemoteServer
+
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    calls = []
+    srv = RemoteServer(lambda n, p: calls.append((n, p)) or {"message": "ok"},
+                       lambda: {"recording": False}, port=port)
+    srv.start()
+    try:
+        base = f"http://127.0.0.1:{port}/api"
+        get = lambda u: json.loads(urllib.request.urlopen(base + u, timeout=3).read())
+        assert get("/status") == {"recording": False}
+        assert get("/action/note?text=Diapo%2012")["ok"]
+        r = urllib.request.Request(base + "/action/questions_start", data=b"{}", method="POST")
+        assert json.loads(urllib.request.urlopen(r, timeout=3).read())["ok"]
+        assert calls == [("note", {"text": "Diapo 12"}), ("questions_start", {})]
+        try:
+            get("/action/formatage")
+            assert False
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+    finally:
+        srv.stop()
+    try:
+        RemoteServer(lambda n, p: {}, dict, port=port, lan=True).start()
+        assert False, "un jeton est requis en réseau"
+    except ValueError:
+        pass

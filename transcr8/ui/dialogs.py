@@ -8,7 +8,7 @@ from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPlainTextEdit, QPushButton, QTableWidget,
+                               QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from transcr8.brain.enrollment import SCRIPT_FR
@@ -512,3 +512,68 @@ class ExportDialog(QDialog):
                                     highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
                                     style=self.style.currentData(), brand=self.brand.currentData(),
                                     client_color=self.client_color.isChecked())
+
+
+class RemoteDialog(QDialog):
+    """Réglages de la télécommande (Stream Deck via Companion)."""
+
+    def __init__(self, s, parent=None):
+        super().__init__(parent)
+        import secrets
+        import socket
+        self._secrets = secrets
+        self.setWindowTitle("Télécommande — Stream Deck / Companion")
+        self.setMinimumWidth(520)
+        self.s = s
+        f = QFormLayout(self)
+        self.enabled = QCheckBox("Activer la télécommande")
+        self.enabled.setChecked(s.remote_enabled)
+        f.addRow(self.enabled)
+        self.port = QSpinBox()
+        self.port.setRange(1024, 65535)
+        self.port.setValue(s.remote_port)
+        f.addRow("Port", self.port)
+        self.lan = QCheckBox("Autoriser un autre ordinateur du réseau (Companion ailleurs)")
+        self.lan.setChecked(s.remote_lan)
+        f.addRow(self.lan)
+        self.token = QLineEdit(s.remote_token or secrets.token_urlsafe(9))
+        self.token.setReadOnly(True)
+        row = QHBoxLayout()
+        row.addWidget(self.token)
+        b = QPushButton("Nouveau")
+        b.clicked.connect(lambda: self.token.setText(secrets.token_urlsafe(9)))
+        row.addWidget(b)
+        f.addRow("Jeton (réseau)", row)
+        ip = "adresse IP du Mac"
+        try:   # aucune donnée n'est envoyée : sert seulement à connaître l'interface réseau
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+                so.connect(("192.168.0.1", 9))
+                ip = so.getsockname()[0]
+        except OSError:
+            pass
+        self.info = QLabel(objectName="muted", wordWrap=True, textInteractionFlags=Qt.TextSelectableByMouse)
+        f.addRow(self.info)
+        self._ip = ip
+        for w in (self.port.valueChanged, self.lan.toggled):
+            w.connect(self._update)
+        self._update()
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def _update(self):
+        if self.lan.isChecked():
+            t = (f"Dans Companion, module « Captiv8 Transcr8 » : hôte <b>{self._ip}</b>, port "
+                 f"<b>{self.port.value()}</b>, jeton ci-dessus.")
+        else:
+            t = (f"Companion sur ce Mac : hôte <b>127.0.0.1</b>, port <b>{self.port.value()}</b> "
+                 "(pas de jeton).")
+        self.info.setText(t)
+
+    def apply(self):
+        self.s.remote_enabled = self.enabled.isChecked()
+        self.s.remote_port = self.port.value()
+        self.s.remote_lan = self.lan.isChecked()
+        self.s.remote_token = self.token.text()
+        self.s.save()

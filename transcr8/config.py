@@ -80,6 +80,11 @@ class Settings:
     export_timestamps: bool = True
     timecode_offset: float = 0.0
     loudness_target: float = -16.0
+    # Télécommande (Stream Deck / Companion)
+    remote_enabled: bool = True
+    remote_port: int = 8765
+    remote_lan: bool = False          # False : seulement ce Mac (127.0.0.1)
+    remote_token: str = ""
 
     @classmethod
     def path(cls) -> Path:

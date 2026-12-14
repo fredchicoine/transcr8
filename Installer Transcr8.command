@@ -74,7 +74,7 @@ step "3/7  Copie du programme"
 mkdir -p "$APPCODE"
 rsync -a --delete \
   --exclude ".git" --exclude ".venv" --exclude "build" --exclude "dist" --exclude "models" \
-  --exclude "__pycache__" --exclude "*.zip" --exclude "*.command" \
+  --exclude "__pycache__" --exclude "*.zip" --exclude "*.command" --exclude "node_modules" \
   "$SRC/" "$APPCODE/"
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$APPCODE/transcr8/__init__.py")
 ok "Transcr8 $VERSION copié dans : $APPCODE"
@@ -149,6 +149,7 @@ xattr -cr "$APP" 2>/dev/null || true
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
 touch "$APP"
 cp "$APPCODE/docs/Fiche_conferencier_Transcr8.pdf" "$HOME/Desktop/" 2>/dev/null || true
+cp "$APPCODE/companion/Transcr8-Companion.tgz" "$HOME/Desktop/" 2>/dev/null || true
 ok "Application créée : $APP"
 
 # ---------------------------------------------------------------- 7. Vérification
@@ -172,7 +173,7 @@ trap - ERR
 echo
 echo "${G}${B}Installation terminée !${N}"
 echo "  • Transcr8 est dans : $DEST"
-echo "  • La fiche pour les conférenciers a été copiée sur le Bureau."
+echo "  • La fiche pour les conférenciers et le module Stream Deck (Transcr8-Companion.tgz) sont sur le Bureau."
 echo "  • Au premier enregistrement, macOS demandera l'accès au micro : cliquez sur « Autoriser »."
 echo "  • Pour mettre à jour : relancez ce fichier. Pour désinstaller : « Désinstaller Transcr8.command »."
 echo

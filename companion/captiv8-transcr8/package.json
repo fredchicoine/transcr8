@@ -1,0 +1,21 @@
+{
+  "name": "captiv8-transcr8",
+  "version": "1.0.0",
+  "description": "Bitfocus Companion module for Transcr8 (Captiv8) live transcription",
+  "main": "src/main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "package": "companion-module-build"
+  },
+  "engines": {
+    "node": "^22.8"
+  },
+  "dependencies": {
+    "@companion-module/base": "~1.15.1"
+  },
+  "devDependencies": {
+    "@companion-module/tools": "^2.6.1"
+  }
+}
