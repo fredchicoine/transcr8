@@ -6,7 +6,27 @@ Plateforme : **macOS 13 ou plus récent, Mac Apple Silicon (M1 à M4)**. Recomma
 
 ---
 
-## Compiler l'application (.app et .dmg)
+## Installation (la façon simple)
+
+1. Sur GitHub, ouvrez le dépôt, cliquez sur **Code** puis **Download ZIP**, et décompressez le fichier.
+2. Dans le dossier, faites **clic droit sur « Installer Transcr8.command » puis Ouvrir**. Au premier lancement, macOS demande de confirmer, puisque le fichier vient d'internet.
+3. Laissez la fenêtre travailler, de 10 à 30 minutes selon la connexion. Le script :
+   - vérifie le Mac (puce Apple, macOS 13 ou plus récent, espace disque, internet) ;
+   - installe Python 3.11 **pour Transcr8 seulement**, sans toucher au reste du Mac ;
+   - installe toutes les bibliothèques ;
+   - télécharge les modèles une seule fois (environ 5 Go) ;
+   - crée **Transcr8.app** dans Applications, avec l'icône Captiv8 ;
+   - vérifie que tout fonctionne hors ligne : cartes de son, détection de voix, empreintes vocales, transcription ;
+   - copie la fiche pour les conférenciers sur le Bureau.
+4. Au premier enregistrement, macOS demande l'accès au micro : cliquez sur **Autoriser**.
+
+**Mettre à jour** : téléchargez la nouvelle version et relancez « Installer Transcr8.command ». Les modèles ne sont pas retéléchargés, et le cerveau et les sessions sont conservés.
+
+**Désinstaller** : « Désinstaller Transcr8.command ». Les sessions dans Documents/Transcr8 ne sont jamais supprimées. Le script demande séparément s'il faut aussi effacer le cerveau (voix, lexiques, corrections).
+
+En cas de problème, le journal se trouve dans `~/Library/Application Support/Transcr8/installation.log`. Celui de l'application est `transcr8.log`, dans le même dossier.
+
+## Compiler une version autonome (.dmg, pour distribuer)
 
 Sur un Mac Apple Silicon, avec internet **seulement pour cette étape** (téléchargement des modèles, environ 5 Go) :
 

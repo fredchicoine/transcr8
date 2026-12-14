@@ -4,7 +4,22 @@ from __future__ import annotations
 import sys
 
 
+def _mac_app_name(name: str) -> None:
+    """Affiche « Transcr8 » (et non « Python ») dans la barre de menus du Mac."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from Foundation import NSBundle
+        info = NSBundle.mainBundle().infoDictionary()
+        if info is not None:
+            info["CFBundleName"] = name
+            info["CFBundleDisplayName"] = name
+    except Exception:
+        pass
+
+
 def main() -> None:
+    _mac_app_name("Transcr8")
     from PySide6.QtWidgets import QApplication
 
     from PySide6.QtGui import QIcon

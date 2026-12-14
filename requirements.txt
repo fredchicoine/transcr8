@@ -17,5 +17,6 @@ speechbrain>=1.0
 huggingface_hub>=0.23
 # Mac Apple Silicon : Whisper accéléré par la puce
 mlx-whisper>=0.4 ; sys_platform == "darwin" and platform_machine == "arm64"
+pyobjc-framework-Cocoa>=10.0 ; sys_platform == "darwin"   # nom « Transcr8 » dans la barre de menus
 # Autres plateformes (repli)
 faster-whisper>=1.0 ; sys_platform != "darwin" or platform_machine != "arm64"
