@@ -294,6 +294,8 @@ class MainWindow(QMainWindow):
         for text, fn, sc in (("Nouvelle session…", self.new_session, "Ctrl+N"),
                              ("Ouvrir une session…", self.open_session, "Ctrl+O"),
                              ("Exporter…", self.export_dialog, "Ctrl+E"),
+                             ("Résumé de la session…", self.summary_dialog, None),
+                             ("Traduire la transcription (FR ↔ EN)…", self.translate_dialog, None),
                              ("Ouvrir le dossier de la session", self.reveal, None)):
             a = QAction(text, self)
             if sc:
@@ -1196,6 +1198,122 @@ class MainWindow(QMainWindow):
         if done:
             self.status("Exporté : " + ", ".join(done))
             self.reveal()
+
+    # ================= Résumé et traduction (modèle local) =================
+    def _ui(self, fn):
+        """Exécute fn dans le fil de l'interface (depuis un fil de travail)."""
+        self.bridge.remote.emit({"fn": fn, "done": threading.Event()})
+
+    def _ai_ready(self, what: str) -> bool:
+        from transcr8 import llm
+        if self.session is None or not self.session.segments:
+            QMessageBox.information(self, what, "Aucune transcription.")
+            return False
+        if self.engine.recording:
+            QMessageBox.information(self, what, "Arrêtez l'enregistrement d'abord : le modèle de langue "
+                                    "ralentirait la transcription en direct.")
+            return False
+        if not llm.available():
+            QMessageBox.warning(self, what, "Le modèle de résumé et de traduction n'est pas installé.\n\n"
+                                "Relancez « Installer Transcr8 » (connexion Internet requise une seule fois).")
+            return False
+        return True
+
+    def _ai_run(self, title: str, work, done):
+        from PySide6.QtWidgets import QProgressDialog
+        dlg = QProgressDialog(title + "… (sur ce Mac, rien n'est envoyé)", "Annuler", 0, 100, self)
+        dlg.setWindowTitle(title)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setValue(0)
+        state = {"cancel": False}
+        dlg.canceled.connect(lambda: state.update(cancel=True))
+
+        def progress(i, n):
+            if state["cancel"]:
+                raise InterruptedError
+            self._ui(lambda: dlg.setValue(int(100 * i / max(1, n))))
+
+        def run():
+            try:
+                res, err = work(progress), None
+            except InterruptedError:
+                res, err = None, None
+            except Exception as e:
+                logging.getLogger(__name__).exception(title)
+                res, err = None, e
+
+            def finish():
+                dlg.close()
+                if err is not None:
+                    QMessageBox.critical(self, title, str(err))
+                elif res is not None:
+                    done(res)
+            self._ui(finish)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _doc_lang(self) -> str:
+        segs = self.session.segments
+        en = sum(x.end - x.start for x in segs if x.language == "en")
+        return "en" if en > sum(x.end - x.start for x in segs) / 2 else "fr"
+
+    def _ai_base(self):
+        return self.session.dir / ("Transcription - " + "".join(
+            c if c.isalnum() or c in " -_" else "_" for c in self.session.title))
+
+    def summary_dialog(self):
+        if not self._ai_ready("Résumé"):
+            return
+        langs = ["Français", "English"]
+        cur = 1 if self._doc_lang() == "en" else 0
+        choice, ok = QInputDialog.getItem(self, "Résumé", "Langue du résumé :", langs, cur, False)
+        if not ok:
+            return
+        lang = "en" if choice == "English" else "fr"
+        from transcr8 import llm
+        from transcr8.export.ai_docs import summarize, write_summary
+        session, base = self.session, self._ai_base()
+
+        def work(progress):
+            summ = summarize(session, llm.get_backend(), lang, progress)
+            return write_summary(session, summ, base, lang)
+
+        def done(files):
+            self.status("Résumé : " + ", ".join(p.name for p in files))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(files[-1])))
+        self._ai_run("Résumé", work, done)
+
+    def translate_dialog(self):
+        if not self._ai_ready("Traduction"):
+            return
+        src = self._doc_lang()
+        target = "en" if src == "fr" else "fr"
+        kinds = ["Word (.docx)", "PDF", "Sous-titres SRT", "Sous-titres VTT", "Texte (.txt)"]
+        choice, ok = QInputDialog.getItem(
+            self, "Traduction", f"Traduire vers {'l’anglais' if target == 'en' else 'le français'} "
+            "(segment par segment, timecodes conservés).\nFormat :", ["Tous"] + kinds, 0, False)
+        if not ok:
+            return
+        chosen = kinds if choice == "Tous" else [choice]
+        from transcr8 import llm
+        from transcr8.export.ai_docs import translate_session
+        from transcr8.export.writers import ExportOptions, export
+        session, base, s = self.session, self._ai_base(), self.s
+        mode = self.mode.currentData()
+        opt = ExportOptions(mode="verbatim", lang=target, logo=s.export_logo, style=s.export_style,
+                            brand=s.export_brand, client_color=s.export_client_color,
+                            timestamps=s.export_timestamps, offset=s.timecode_offset,
+                            house=s.client_styles.get(session.client, {}) if session.client else {})
+        out = base.with_name(base.name + (" (EN)" if target == "en" else " (FR)"))
+
+        def work(progress):
+            tr = translate_session(session, llm.get_backend(), target, mode, progress)
+            return [export(tr, k, out, opt).name for k in chosen]
+
+        def done(names):
+            self.status("Traduction : " + ", ".join(names))
+            self.reveal()
+        self._ai_run("Traduction", work, done)
 
     def reveal(self):
         if self.session:

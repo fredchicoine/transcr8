@@ -53,8 +53,8 @@ MACOS=$(sw_vers -productVersion)
 [[ "${MACOS%%.*}" -ge 13 ]] || fail "macOS 13 (Ventura) ou plus récent est requis (vous avez $MACOS)."
 [[ -f "$SRC/transcr8/__init__.py" ]] || fail "Ce fichier doit rester dans le dossier Transcr8 (avec le dossier « transcr8 »)."
 FREE_GB=$(df -g "$HOME" | awk 'NR==2 {print $4}')
-NEED_GB=12
-[[ -d "$APPCODE/models/whisper-large-v3" ]] && NEED_GB=3
+NEED_GB=17   # dont ~5 Go pour le modèle de résumé et de traduction
+[[ -d "$APPCODE/models/whisper-large-v3" ]] && NEED_GB=8
 [[ "$FREE_GB" -ge "$NEED_GB" ]] || fail "Espace disque insuffisant : $FREE_GB Go libres, $NEED_GB Go requis."
 MEM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 ok "macOS $MACOS · puce Apple · ${MEM_GB} Go de mémoire · ${FREE_GB} Go libres"
@@ -94,6 +94,14 @@ else
   # un téléchargement interrompu reprend là où il s'était arrêté
   (cd "$APPCODE" && "$VENV/bin/python" packaging/download_models.py) || fail "Téléchargement des modèles impossible."
   ok "Modèles installés"
+fi
+if ! ls -d "$APPCODE"/models/qwen2.5-*-instruct-4bit >/dev/null 2>&1; then
+  # résumé et traduction : facultatif, l'installation continue même si ce téléchargement échoue
+  if (cd "$APPCODE" && "$VENV/bin/python" packaging/download_models.py --llm); then
+    ok "Modèle de résumé et de traduction installé"
+  else
+    echo "  (Le résumé et la traduction ne seront pas disponibles. Relancez l'installateur plus tard.)"
+  fi
 fi
 
 # ---------------------------------------------------------------- 6. Application

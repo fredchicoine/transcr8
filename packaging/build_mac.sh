@@ -26,6 +26,7 @@ python -m pytest -q tests
 echo "== 3/5 Modèles (téléchargés une seule fois, ~5 Go)"
 [[ -d models/whisper-large-v3 && -d models/whisper-large-v3-turbo && -d models/spkrec-ecapa-voxceleb ]] \
   || python packaging/download_models.py
+ls -d models/qwen2.5-*-instruct-4bit >/dev/null 2>&1 || python packaging/download_models.py --llm
 python -c "from pathlib import Path; from transcr8.export.fiche import write_fiche; write_fiche(Path('docs/Fiche_conferencier_Transcr8.pdf'))"
 [[ -f packaging/Transcr8.icns ]] || python packaging/make_icon.py || true
 

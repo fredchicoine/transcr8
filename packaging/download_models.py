@@ -21,11 +21,31 @@ else:
     MODELS["faster-whisper-large-v3-turbo"] = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
     MODELS["faster-whisper-large-v3"] = "Systran/faster-whisper-large-v3"
 
+# Modèle de langue (résumé, traduction) : 7B si 16 Go de mémoire ou plus, sinon 1.5B.
+#   --llm      seulement le modèle de langue (mise à jour d'une installation existante)
+#   --no-llm   sans le modèle de langue
+LLM_ONLY, NO_LLM = "--llm" in sys.argv, "--no-llm" in sys.argv
+if MAC and not NO_LLM:
+    try:
+        import subprocess
+        mem = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])) / 2**30
+    except Exception:
+        mem = 16
+    if mem >= 15:
+        MODELS["qwen2.5-7b-instruct-4bit"] = "mlx-community/Qwen2.5-7B-Instruct-4bit"
+    else:
+        MODELS["qwen2.5-1.5b-instruct-4bit"] = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
+if LLM_ONLY:
+    MODELS = {k: v for k, v in MODELS.items() if k.startswith("qwen")}
+
 for local, repo in MODELS.items():
     dst = ROOT / local
     print(f"→ {repo}  ⇒  {dst}")
     snapshot_download(repo, local_dir=dst)
 
+if LLM_ONLY:
+    print("Modèle de langue prêt dans", ROOT)
+    sys.exit(0)
 # Vérifie que l'empreinte vocale se charge hors ligne
 os.environ["HF_HUB_OFFLINE"] = "1"
 sys.path.insert(0, str(ROOT.parent))

@@ -448,3 +448,44 @@ def test_house_style():
                    f"12{nb}500 patients, 50{nb}% en 2026.")
     assert HouseStyle(titles="long", hours="colon").apply("Dre Côté, 9 h 05.") == "Docteure Côté, 9:05."
     assert HouseStyle().apply(t) == t
+
+
+class _FakeLLM:
+    """Faux modèle : traduit en préfixant « EN: », résume en reprenant le début des lignes."""
+    def __init__(self, merge_lines=False):
+        self.calls, self.merge_lines = [], merge_lines
+
+    def chat(self, system, user, max_tokens=1024):
+        self.calls.append(user)
+        if "translator" in system:
+            lines = [ln for ln in user.splitlines() if "|" in ln]
+            if self.merge_lines and len(lines) > 1:
+                return "1| tout fusionné"
+            return "\n".join(f"{ln.split('|')[0]}| EN:{ln.split('|', 1)[1].strip()}" for ln in lines)
+        if "décisions" in user:
+            return "- On ajuste la posologie dès lundi."
+        return "- La clairance baisse chez le patient âgé.\n- Points :"
+
+
+def test_summary_and_translation(tmp_path):
+    from transcr8.export.ai_docs import questions_from_floor, summarize, translate_session, write_summary
+    from transcr8.export.writers import ExportOptions, export
+    from transcr8.session import Segment, Session, Speaker
+    s = Session(tmp_path / "s", "Colloque", "CHUM", "Montréal")
+    s.add_speaker(Speaker("a", "Julie Bélanger"))
+    s.add_speaker(Speaker("q", "Question de la salle 1", is_unknown=True))
+    s.add_segment(Segment(0, 5, "La clairance baisse chez le patient âgé.", "a", "fr"))
+    s.add_segment(Segment(6, 9, "Merci. Est-ce qu'on ajuste la dose chez le patient âgé ?", "q", "fr"))
+    qs = questions_from_floor(s)
+    assert qs and qs[0][2].replace("\u202f", " ") == "Est-ce qu'on ajuste la dose chez le patient âgé ?"
+    summ = summarize(s, _FakeLLM())
+    assert summ.key_points == ["La clairance baisse chez le patient âgé."]
+    assert summ.decisions == ["On ajuste la posologie dès lundi."]
+    files = write_summary(s, summ, tmp_path / "Transcription - Colloque")
+    assert "QUESTIONS DE LA SALLE" in files[0].read_text() and files[-1].suffix == ".docx"
+    tr = translate_session(s, _FakeLLM(), "en")
+    assert [x.text[:3] for x in tr.segments] == ["EN:", "EN:"] and s.segments[0].text.startswith("La")
+    t = export(tr, "Sous-titres SRT", tmp_path / "tr", ExportOptions(lang="en", mode="verbatim")).read_text()
+    assert "EN:La clairance" in t
+    tr2 = translate_session(s, _FakeLLM(merge_lines=True), "en")   # repli ligne par ligne
+    assert all(x.text.startswith("EN:") for x in tr2.segments)

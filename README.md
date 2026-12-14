@@ -96,6 +96,20 @@ L'audio (WAV mis à jour toutes les 2 secondes) et le texte (sauvegardé à chaq
 
 ---
 
+### Résumé et traduction (sur le Mac, rien n'est envoyé)
+
+- **Fichier > Résumé de la session…** crée un résumé en Word et en texte, en français ou en anglais.
+  - Il contient les points clés, les décisions et suivis, et les **questions de la salle**.
+  - Les questions sont reprises mot pour mot de la transcription.
+- **Fichier > Traduire la transcription (FR ↔ EN)…** traduit le document segment par segment.
+  - Les intervenants et les timecodes sont gardés, avec le même branding.
+  - Formats : Word, PDF, SRT, VTT et texte. Les fichiers portent « (EN) » ou « (FR) » dans leur nom.
+- Ces fonctions utilisent un modèle de langue local, Qwen2.5 (licence Apache 2.0).
+  - Sur un Mac de 16 Go ou plus, c'est la version 7B (environ 4 Go). Sur un Mac de 8 Go, c'est la version 1.5B, moins précise.
+  - L'installateur télécharge le modèle une seule fois.
+- Ces fonctions ne sont pas offertes pendant l'enregistrement, pour ne pas ralentir la transcription en direct.
+- Les documents indiquent qu'ils sont générés automatiquement. **Relisez-les avant de les envoyer.**
+
 ### Style du client
 
 Dans la fenêtre d'export, la section **Style du client** règle :
