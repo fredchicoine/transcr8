@@ -261,12 +261,15 @@ def test_remote_server():
         port = so.getsockname()[1]
     calls = []
     srv = RemoteServer(lambda n, p: calls.append((n, p)) or {"message": "ok"},
-                       lambda: {"recording": False}, port=port)
+                       lambda: {"recording": False}, port=port,
+                       captions=lambda n: [{"text": "Bonjour.", "speaker": "A", "new_speaker": True}][:n])
     srv.start()
     try:
         base = f"http://127.0.0.1:{port}/api"
         get = lambda u: json.loads(urllib.request.urlopen(base + u, timeout=3).read())
         assert get("/status") == {"recording": False}
+        assert json.loads(urllib.request.urlopen(base[:-4] + "/api/captions?n=1", timeout=3).read())["items"][0]["text"] == "Bonjour."
+        assert b"Transcr8" in urllib.request.urlopen(base[:-4] + "/captions", timeout=3).read()
         assert get("/action/note?text=Diapo%2012")["ok"]
         r = urllib.request.Request(base + "/action/questions_start", data=b"{}", method="POST")
         assert json.loads(urllib.request.urlopen(r, timeout=3).read())["ok"]

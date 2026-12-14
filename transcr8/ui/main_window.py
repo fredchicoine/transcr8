@@ -311,6 +311,9 @@ class MainWindow(QMainWindow):
         a = QAction("Stream Deck / Companion…", self)
         a.triggered.connect(self.remote_dialog)
         m.addAction(a)
+        a = QAction("Sous-titres en direct (écran, OBS, vMix)…", self)
+        a.triggered.connect(self.captions_dialog)
+        m.addAction(a)
         m = mb.addMenu("Aide")
         about = QAction(f"À propos de {APP_NAME}", self)
         about.setMenuRole(QAction.AboutRole)   # placé dans le menu « Transcr8 » sur Mac
@@ -849,7 +852,7 @@ class MainWindow(QMainWindow):
             return
         try:
             self.remote = RemoteServer(self._remote_call, self._remote_status_safe, self.s.remote_port,
-                                       self.s.remote_lan, self.s.remote_token)
+                                       self.s.remote_lan, self.s.remote_token, captions=self._captions_safe)
             self.remote.start()
         except (OSError, ValueError) as e:
             self.remote = None
@@ -878,6 +881,58 @@ class MainWindow(QMainWindow):
         if not job["done"].wait(2):
             return {"app": APP_NAME, "busy": True}
         return job.get("result", {"app": APP_NAME, "busy": True})
+
+    def _captions_safe(self, n: int) -> list:
+        job = {"fn": lambda: self.captions(n), "done": threading.Event()}
+        self.bridge.remote.emit(job)
+        return job.get("result", []) if job["done"].wait(2) else []
+
+    def captions(self, n: int = 8) -> list:
+        """Derniers passages pour les sous-titres en direct (texte épuré, nom au changement de voix)."""
+        s = self.session
+        if s is None or not s.segments:
+            return []
+        all_segs = s.segments
+        start = max(0, len(all_segs) - n)
+        out = []
+        for i in range(start, len(all_segs)):
+            seg = all_segs[i]
+            text = seg.display("epure")
+            if not text:
+                continue
+            sp = s.speakers.get(seg.speaker)
+            out.append({"text": text, "speaker": sp.name if sp else "",
+                        "new_speaker": i == 0 or all_segs[i - 1].speaker != seg.speaker, "id": seg.id})
+        return out
+
+    def captions_dialog(self):
+        if not self.remote:
+            QMessageBox.information(self, "Sous-titres en direct",
+                                    "Activez d'abord la télécommande (menu Télécommande), qui sert aussi les sous-titres.")
+            return
+        host = "127.0.0.1"
+        tok = f"&token={self.s.remote_token}" if self.s.remote_lan else ""
+        base = f"http://{host}:{self.s.remote_port}/captions"
+        box = QMessageBox(self)
+        box.setWindowTitle("Sous-titres en direct")
+        box.setTextFormat(Qt.RichText)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.setText(
+            "<b>Écran ou projecteur</b> (plein écran dans le navigateur) :<br>"
+            f"<code>{base}?size=56{tok}</code><br><br>"
+            "<b>OBS / vMix</b> (source navigateur, 1920 × 1080, fond transparent) :<br>"
+            f"<code>{base}?bg=transparent&size=52&lines=2{tok}</code><br><br>"
+            "<b>Incrustation sur fond vert</b> :<br>"
+            f"<code>{base}?bg=green&lines=2{tok}</code><br><br>"
+            "Réglages : <code>size</code> (taille), <code>lines</code> (lignes), <code>names=0</code> (sans noms), "
+            "<code>align=center</code>, <code>color</code>.<br>"
+            + ("Depuis un autre ordinateur, remplacez 127.0.0.1 par l'adresse IP de ce Mac."
+               if self.s.remote_lan else "Pour un autre ordinateur, autorisez le réseau dans le menu Télécommande."))
+        b_open = box.addButton("Ouvrir dans le navigateur", QMessageBox.AcceptRole)
+        box.addButton("Fermer", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_open:
+            QDesktopServices.openUrl(QUrl(f"{base}?size=56{tok}"))
 
     def _run_remote_job(self, job):
         try:

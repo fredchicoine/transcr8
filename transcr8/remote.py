@@ -53,8 +53,9 @@ class RemoteServer:
     au fil de l'interface (voir MainWindow._remote_call)."""
 
     def __init__(self, handler: Handler, status: Callable[[], dict],
-                 port: int = DEFAULT_PORT, lan: bool = False, token: str = ""):
-        self.handler, self.status = handler, status
+                 port: int = DEFAULT_PORT, lan: bool = False, token: str = "",
+                 captions: Callable[[int], list] | None = None):
+        self.handler, self.status, self.captions = handler, status, captions
         self.port, self.lan, self.token = port, lan, token
         self._srv: ThreadingHTTPServer | None = None
 
@@ -75,10 +76,11 @@ class RemoteServer:
             def log_message(self, fmt, *args):
                 log.debug("remote: " + fmt, *args)
 
-            def _send(self, code: int, obj: dict):
-                body = json.dumps(obj, ensure_ascii=False).encode()
+            def _send(self, code: int, obj: dict | str):
+                html = isinstance(obj, str)
+                body = (obj if html else json.dumps(obj, ensure_ascii=False)).encode()
                 self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Type", ("text/html" if html else "application/json") + "; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -98,6 +100,12 @@ class RemoteServer:
                 parts = [p for p in u.path.split("/") if p]
                 if parts == ["api", "status"]:
                     return self._send(200, outer.status())
+                if parts == ["captions"]:
+                    from transcr8.captions_page import PAGE
+                    return self._send(200, PAGE)
+                if parts == ["api", "captions"]:
+                    n = max(1, min(50, int((q.get("n") or ["8"])[0] or 8)))
+                    return self._send(200, {"items": outer.captions(n) if outer.captions else []})
                 if parts == ["api", "actions"]:
                     return self._send(200, {"actions": ACTIONS})
                 if len(parts) == 3 and parts[:2] == ["api", "action"]:
