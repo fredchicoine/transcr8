@@ -1182,6 +1182,8 @@ class MainWindow(QMainWindow):
         self.s.export_client_color = opt.client_color
         if opt.brand != "captiv8" and self.session.client and opt.logo:
             self.s.client_logos[self.session.client] = opt.logo   # retrouvé à la prochaine session de ce client
+        if self.session.client:
+            self.s.client_styles[self.session.client] = opt.house
         self.s.save()
         base = self.session.dir / ("Transcription - " + "".join(
             c if c.isalnum() or c in " -_" else "_" for c in self.session.title))

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from transcr8.export.house_style import HouseStyle
 from transcr8.export import i18n
 from transcr8.export.readable import Paragrapher
 from transcr8.session import Marker, Segment, Session
@@ -27,6 +28,7 @@ class ExportOptions:
     lang: str = "fr"                  # fr | en : langue des mentions du document
     brand: str = "captiv8"            # captiv8 | client | both (logo affiché ; client = opt.logo)
     client_color: bool = True         # avec le logo du client, l'accent prend la couleur du logo
+    house: dict = field(default_factory=dict)   # style maison du client (voir house_style)
 
 
 @dataclass
@@ -66,13 +68,14 @@ def build(session: Session, opt: ExportOptions) -> list[Paragraph | Marker]:
     out: list[Paragraph | Marker] = []
     seen: set[str] = set()
     cur: Paragraph | None = None
+    house = HouseStyle.from_dict(opt.house)
     for item in session.timeline():
         if isinstance(item, Marker):
             if opt.markers:
                 out.append(Marker(item.time, i18n.L(item.label), item.id))
                 cur = None
             continue
-        text = item.display(opt.mode)
+        text = house.apply(item.display(opt.mode))
         if not text:
             continue
         sp = session.speaker(item.speaker)

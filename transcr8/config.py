@@ -70,6 +70,7 @@ class Settings:
     unknown_label: str = "Question de la salle"
     number_unknowns: bool = True
     speaker_threshold: float = 0.45   # cosinus minimum pour reconnaître une voix enregistrée
+    client_styles: dict = field(default_factory=dict)   # client → style maison à l'export
     auto_name_intro: bool = True      # une voix inconnue qui se nomme au micro est renommée automatiquement
     cluster_threshold: float = 0.55   # cosinus minimum pour regrouper des voix inconnues
     # Export

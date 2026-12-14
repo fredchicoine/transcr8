@@ -96,6 +96,18 @@ L'audio (WAV mis à jour toutes les 2 secondes) et le texte (sauvegardé à chaq
 
 ---
 
+### Style du client
+
+Dans la fenêtre d'export, la section **Style du client** règle :
+
+- les titres : « Dr » ou « docteur » ;
+- les heures : « 14 h 30 », « 14:30 » ou « 14h30 » ;
+- les guillemets ;
+- les grands nombres : « 1 000 » ;
+- les pourcentages : « 50 % ».
+
+Ces choix sont retenus pour chaque client. Ils changent seulement le document exporté : la transcription n'est pas modifiée.
+
 ## Les intervenants : enregistrement vocal standardisé
 
 Chaque conférencier lit le même texte d'environ 40 secondes. La fiche PDF bilingue se trouve dans **Aide > Fiche d'instructions pour les conférenciers**.

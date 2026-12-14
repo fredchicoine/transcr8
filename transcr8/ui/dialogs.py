@@ -523,6 +523,19 @@ class ExportDialog(QDialog):
         self.client_color.setEnabled(self.brand.currentData() != "captiv8")
         self.brand.currentIndexChanged.connect(lambda: lw.setEnabled(self.brand.currentData() != "captiv8"))
         lw.setEnabled(self.brand.currentData() != "captiv8")
+        from transcr8.export.house_style import CHOICES, LABELS
+        house = settings.client_styles.get(client, {}) if client else {}
+        sep = QLabel(f"<b>Style du client</b>{' — ' + client if client else ''} "
+                     "<span style='color:gray'>(retenu pour ce client)</span>")
+        f.addRow(sep)
+        self.house = {}
+        for key, opts in CHOICES.items():
+            cb = QComboBox()
+            for val, lab in opts:
+                cb.addItem(lab, val)
+            cb.setCurrentIndex(max(0, cb.findData(house.get(key, "keep"))))
+            self.house[key] = cb
+            f.addRow(LABELS[key], cb)
         f.addRow(_buttons(self, "Exporter"))
 
     def _logo(self):
@@ -542,7 +555,8 @@ class ExportDialog(QDialog):
                                     offset=self.offset.value(), markers=self.markers.isChecked(),
                                     highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
                                     style=self.style.currentData(), brand=self.brand.currentData(),
-                                    client_color=self.client_color.isChecked(), lang=self.lang.currentData())
+                                    client_color=self.client_color.isChecked(), lang=self.lang.currentData(),
+                                    house={k: cb.currentData() for k, cb in self.house.items()})
 
 
 class RemoteDialog(QDialog):

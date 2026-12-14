@@ -437,3 +437,14 @@ def test_caption_wrap():
     cc = [" ".join(r.text for r in ln) for ln in wrap(items_to_runs(items, names=False, upper=True), 40,
                                                        lambda t, n: len(t))]
     assert cc == ["UN DEUX TROIS QUATRE", "CINQ SIX"]
+
+
+def test_house_style():
+    from transcr8.export.house_style import HouseStyle
+    nb = " "
+    t = 'Le docteur Tremblay arrive à 14h30. Un docteur est là. "Oui" : 12500 patients, 50% en 2026.'
+    out = HouseStyle(titles="short", hours="fr", quotes="fr", thousands="space", percent="space").apply(t)
+    assert out == (f"Le Dr Tremblay arrive à 14{nb}h{nb}30. Un docteur est là. «{nb}Oui{nb}» : "
+                   f"12{nb}500 patients, 50{nb}% en 2026.")
+    assert HouseStyle(titles="long", hours="colon").apply("Dre Côté, 9 h 05.") == "Docteure Côté, 9:05."
+    assert HouseStyle().apply(t) == t
