@@ -22,7 +22,7 @@ class ExportOptions:
     highlight_uncertain: bool = False
     logo: str = ""
     speaker_roles: bool = True        # fonction à la première prise de parole
-    style: str = "epure"              # epure | bandeau | couverture (PDF et Word)
+    style: str = "bandeau"            # epure | bandeau | couverture (PDF et Word)
     brand: str = "captiv8"            # captiv8 | client | both (logo affiché ; client = opt.logo)
 
 
@@ -217,14 +217,34 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
     br = Brand(session, opt)
     # En-tête sur chaque page : logo Captiv8 ou logo du client
     hp = sec.header.paragraphs[0]
+    if opt.style == "bandeau":
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        pPr = hp._p.get_or_add_pPr()
+        shd = OxmlElement("w:shd")
+        for k, v in (("w:val", "clear"), ("w:color", "auto"), ("w:fill", "1D1D1B")):
+            shd.set(qn(k), v)
+        pPr.append(shd)
+        bdr = OxmlElement("w:pBdr")
+        bot = OxmlElement("w:bottom")
+        for k, v in (("w:val", "single"), ("w:sz", "24"), ("w:space", "4"), ("w:color", "FF0000")):
+            bot.set(qn(k), v)
+        bdr.append(bot)
+        pPr.append(bdr)
     lw, lh = _fit(br.logo, 5.0, 1.0)          # proportions (en cm)
     hp.add_run().add_picture(br.logo, width=Cm(lw), height=Cm(lh))
+    on_dark = opt.style == "bandeau"
+    if on_dark:
+        r = hp.add_run("   TRANSCRIPTION")
+        r.bold, r.font.size, r.font.color.rgb = True, Pt(11), RGBColor(0xFF, 0xFF, 0xFF)
     if br.name:
         r = hp.add_run("   " + br.name)
         r.bold, r.font.size = True, Pt(9)
+        if on_dark:
+            r.font.color.rgb = RGBColor(0xBD, 0xBD, 0xB9)
     if br.sub:
         r = hp.add_run("  " + br.sub)
-        r.font.size, r.font.color.rgb = Pt(9), GREY
+        r.font.size, r.font.color.rgb = Pt(9), (RGBColor(0xBD, 0xBD, 0xB9) if on_dark else GREY)
     # Pied de page : titre · signature · page X / Y
     fp = sec.footer.paragraphs[0]
     credit = "" if br.mode == "client" else "  ·  Transcr8 par Captiv8  ·  captiv8.live"
@@ -268,31 +288,30 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
             r = p.add_run(f"——  {b.label.upper()}" + (f"   {tc(b.time, opt.offset)}" if opt.timestamps else "") + "  ——")
             r.bold, r.font.size, r.font.color.rgb = True, Pt(8.5), RED
             continue
-        # Style A « Épuré » : nom à gauche, paragraphes aérés à droite
+        # Style A « Épuré » : nom sur une ligne, texte pleine largeur en dessous
         name, _, role = b.speaker.partition(" (")
-        tb = d.add_table(rows=1, cols=2)
-        tb.autofit = False
-        left, right = tb.rows[0].cells
-        for col, wdt in zip(tb.columns, (Cm(4.0), Cm(12.6))):
-            col.width = wdt
-            for cell in col.cells:
-                cell.width = wdt
-        lp = left.paragraphs[0]
-        r = lp.add_run(name)
+        p = d.add_paragraph()
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(3)
+        p.paragraph_format.keep_with_next = True
+        r = p.add_run(name)
         r.bold, r.font.size, r.font.color.rgb = True, Pt(10.5), RED
-        for extra in ([role.rstrip(")")] if role else []) + ([tc(b.start, opt.offset)] if opt.timestamps else []):
-            q = left.add_paragraph()
-            q.paragraph_format.space_after = Pt(0)
-            rr = q.add_run(extra)
-            rr.font.size, rr.font.color.rgb = Pt(8.5), GREY
-        for k, bl in enumerate(b.blocks):
-            body = right.paragraphs[0] if k == 0 else right.add_paragraph()
+        if role:
+            r = p.add_run("   " + role.rstrip(")"))
+            r.font.size, r.font.color.rgb = Pt(9), GREY
+        if opt.timestamps:
+            r = p.add_run("   · " + tc(b.start, opt.offset))
+            r.font.size, r.font.color.rgb = Pt(9), GREY
+        for bl in b.blocks:
+            body = d.add_paragraph()
             body.paragraph_format.space_after = Pt(8)
+            if opt.style != "epure":          # Bandeau / Couverture : filet rouge à gauche du texte
+                body.paragraph_format.left_indent = Cm(0.45)
+                _docx_left_bar(body)
             for i, (txt, unc) in enumerate(bl):
                 run = body.add_run(("" if i == 0 else " ") + txt)
                 if unc and opt.highlight_uncertain:
                     run.font.highlight_color = WD_COLOR_INDEX.YELLOW
-        d.add_paragraph().paragraph_format.space_after = Pt(2)
     d.core_properties.author = br.author
     d.core_properties.title = session.title
     d.save(str(path))

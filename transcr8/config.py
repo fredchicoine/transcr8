@@ -73,7 +73,7 @@ class Settings:
     cluster_threshold: float = 0.55   # cosinus minimum pour regrouper des voix inconnues
     # Export
     export_logo: str = ""
-    export_style: str = "epure"       # epure | bandeau | couverture
+    export_style: str = "bandeau"       # epure | bandeau | couverture
     export_brand: str = "captiv8"     # captiv8 | client | both
     client_logos: dict = field(default_factory=dict)   # nom du client → logo (mémorisé)
     export_timestamps: bool = True

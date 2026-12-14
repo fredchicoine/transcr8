@@ -176,6 +176,26 @@ def _turns_two_columns(items, opt, tc, width) -> list:
     return flows
 
 
+def _turns_above(items, opt, tc, width) -> list:
+    """Style épuré : nom en rouge sur une ligne, texte pleine largeur en dessous."""
+    flows = []
+    for b in items:
+        if isinstance(b, Marker):
+            flows.append(MarkerFlow(b.label, tc(b.time, opt.offset) if opt.timestamps else "", width))
+            continue
+        name, _, role = b.speaker.partition(" (")
+        line = safe(name)
+        if role:
+            line += f'  <font name="Helvetica" size="9" color="#77787b">{safe(role.rstrip(")"))}</font>'
+        if opt.timestamps:
+            line += f'  <font name="Helvetica" size="8.5" color="#77787b">· {tc(b.start, opt.offset)}</font>'
+        paras = [P(_sentences_html(bl, opt.highlight_uncertain), BODY) for bl in b.blocks]
+        first = paras[:1]
+        flows += [CondPageBreak(2.5 * cm), KeepTogether([P(line, NAME), Spacer(1, 3)] + first)]
+        flows += paras[1:] + [Spacer(1, 8)]
+    return flows
+
+
 def _turns_single(items, opt, tc, width, name_style) -> list:
     """Bandeau / couverture : nom au-dessus, paragraphes en dessous avec un filet rouge."""
     flows = []
@@ -406,7 +426,7 @@ def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure
         story.append(Spacer(1, 16))
     story += _speakers_box(session, width) if style != "couverture" else []
     if style == "epure":
-        story += _turns_two_columns(items, opt, tc, width)
+        story += _turns_above(items, opt, tc, width)
     else:
         story += _turns_single(items, opt, tc, width, NAME_INK if style == "couverture" else NAME)
     doc.build(story, canvasmaker=lambda *a, **k: NumberedCanvas(*a, skip_first=style == "couverture", **k))
