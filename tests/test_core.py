@@ -283,3 +283,17 @@ def test_remote_server():
         assert False, "un jeton est requis en réseau"
     except ValueError:
         pass
+
+
+def test_export_english_labels(tmp_path):
+    from transcr8.export import i18n
+    from transcr8.export.writers import ExportOptions, export
+    from transcr8.session import Segment, Session, Speaker
+    s = Session(tmp_path / "s", "Board meeting", "ACME", "Montreal")
+    s.add_speaker(Speaker("q", "Question de la salle 2", is_unknown=True))
+    s.add_segment(Segment(0, 3, "What about the budget?", "q", "en"))
+    s.add_marker(0, "Début période de questions")
+    p = export(s, "Texte (.txt)", tmp_path / "out", ExportOptions(lang="en"))
+    t = p.read_text()
+    assert "Question from the floor 2" in t and "Q&A BEGINS" in t and "SPEAKERS" in t and "Duration" in t
+    assert "Durée" not in t and i18n.LANG == "fr"

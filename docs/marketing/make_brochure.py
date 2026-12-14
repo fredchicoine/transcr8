@@ -145,7 +145,7 @@ def build(lang="fr"):
     y = heading(c, H - 50, t("Ce que vous recevez", 'What you receive'), t("Des livrables prêts à diffuser", 'Deliverables ready to share'))
     x = M
     for f, lab in [("pdf_client.png", t("PDF à vos couleurs", 'PDF in your colours')), ("word_captiv8.png", t("Word modifiable", 'Editable Word'))]:
-        w = picture(c, IMG / f, x, y - 230, 230)
+        w = picture(c, IMG / (f.replace(".png", "_en.png") if LANG == "en" else f), x, y - 230, 230)
         text(c, x, y - 246, lab, 10, B, RED)
         x += w + 22
     items = [(t("PDF et Word", 'PDF and Word'), t("Mis en page, paginés, avec votre logo.", 'Formatted, paginated, with your logo.')),

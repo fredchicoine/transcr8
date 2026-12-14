@@ -428,7 +428,7 @@ class VoicesDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, settings, mode: str, parent=None, client: str = ""):
+    def __init__(self, settings, mode: str, parent=None, client: str = "", lang: str = "fr"):
         super().__init__(parent)
         self.setWindowTitle("Exporter la transcription")
         self.setMinimumWidth(460)
@@ -449,6 +449,12 @@ class ExportDialog(QDialog):
             self.style.addItem(label, code)
         self.style.setCurrentIndex(max(0, self.style.findData(settings.export_style)))
         f.addRow("Mise en page Captiv8", self.style)
+        self.lang = QComboBox()
+        self.lang.addItem("Français", "fr")
+        self.lang.addItem("English", "en")
+        self.lang.setCurrentIndex(1 if lang == "en" else 0)
+        self.lang.setToolTip("Langue des titres et mentions du document (le texte transcrit n'est pas traduit).")
+        f.addRow("Langue du document", self.lang)
         self.mode = QComboBox()
         self.mode.addItem("Épuré (texte propre et lisible)", "epure")
         self.mode.addItem("Verbatim (avec les « euh »)", "verbatim")
@@ -511,7 +517,7 @@ class ExportDialog(QDialog):
                                     offset=self.offset.value(), markers=self.markers.isChecked(),
                                     highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
                                     style=self.style.currentData(), brand=self.brand.currentData(),
-                                    client_color=self.client_color.isChecked())
+                                    client_color=self.client_color.isChecked(), lang=self.lang.currentData())
 
 
 class RemoteDialog(QDialog):

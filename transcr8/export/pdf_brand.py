@@ -20,6 +20,7 @@ from reportlab.platypus import (CondPageBreak, Flowable, Image, KeepTogether, Ne
 from reportlab.platypus.doctemplate import BaseDocTemplate
 from reportlab.platypus.frames import Frame
 
+from transcr8.export import i18n
 from transcr8.config import asset
 from transcr8.session import Marker, Session
 
@@ -130,7 +131,7 @@ def _meta_line(session: Session, tc) -> str:
         bits.append(datetime.fromisoformat(session.created).strftime("%Y-%m-%d"))
     except ValueError:
         pass
-    bits.append("Durée " + tc(session.duration))
+    bits.append(i18n.L("Durée") + " " + tc(session.duration))
     return "  ·  ".join(safe(b) for b in bits)
 
 
@@ -138,10 +139,10 @@ def _speakers_box(session: Session, width: float):
     sps = session.used_speakers()
     if not sps:
         return []
-    rows = [[P("INTERVENANTS", SMALLCAP), ""]]
+    rows = [[P(i18n.L("INTERVENANTS"), SMALLCAP), ""]]
     for sp in sps:
         extra = ", ".join(x for x in (sp.role, sp.organization) if x)
-        rows.append([P(f"<b>{safe(sp.name)}</b>", LIST), P(safe(extra), _s("x", fontSize=9.5, leading=14,
+        rows.append([P(f"<b>{safe(i18n.name(sp.name))}</b>", LIST), P(safe(extra), _s("x", fontSize=9.5, leading=14,
                                                                           textColor=GREY))])
     t = Table(rows, colWidths=[width * 0.42, width * 0.58])
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), LIGHT), ("SPAN", (0, 0), (-1, 0)),
@@ -277,11 +278,11 @@ class Brand:
         self.logo = client_logo if mode in ("client", "both") else c8
         self.footer_logo = None if mode == "client" else c8
         if mode == "captiv8":
-            self.name, self.sub = "Transcr8", "par Captiv8"
-            self.credit_bold, self.credit = "Transcr8", "par Captiv8  ·  captiv8.live"
+            self.name, self.sub = "Transcr8", i18n.L("par Captiv8")
+            self.credit_bold, self.credit = "Transcr8", i18n.L("par Captiv8") + "  ·  captiv8.live"
         elif mode == "both":
             self.name, self.sub = session.client or "", ""
-            self.credit_bold, self.credit = "Transcr8", "par Captiv8  ·  captiv8.live"
+            self.credit_bold, self.credit = "Transcr8", i18n.L("par Captiv8") + "  ·  captiv8.live"
         else:
             self.name, self.sub = session.client or "", ""
             self.credit_bold, self.credit = session.client or "", ""
@@ -395,12 +396,12 @@ def _cover_flows(session, tc, width):
     fl.append(P(_meta_line(session, tc), g))
     sps = session.used_speakers()
     if sps:
-        fl += [Spacer(1, 26), P(f'<font color="{_BRAND.accent}"><b>INTERVENANTS</b></font>', _s("ch", fontSize=8,
+        fl += [Spacer(1, 26), P(f'<font color="{_BRAND.accent}"><b>{i18n.L("INTERVENANTS")}</b></font>', _s("ch", fontSize=8,
                                                                                     alignment=TA_CENTER))]
         fl.append(Spacer(1, 6))
         for sp in sps:
             extra = ", ".join(x for x in (sp.role, sp.organization) if x)
-            fl.append(P(f"<b>{safe(sp.name)}</b>" + (f'  <font color="#9a9a96">{safe(extra)}</font>' if extra else ""), n))
+            fl.append(P(f"<b>{safe(i18n.name(sp.name))}</b>" + (f'  <font color="#9a9a96">{safe(extra)}</font>' if extra else ""), n))
     return fl
 
 
@@ -430,7 +431,7 @@ def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure
         c.setFont("Helvetica", 8)
         c.setFillColor(colors.HexColor("#9a9a96"))
         if _BRAND.mode != "client":
-            c.drawCentredString(W / 2, 1.3 * cm, "Transcr8 par Captiv8  ·  captiv8.live")
+            c.drawCentredString(W / 2, 1.3 * cm, i18n.L("Transcr8 par Captiv8") + "  ·  captiv8.live")
         c.restoreState()
 
     doc = BaseDocTemplate(str(path), pagesize=LETTER, title=session.title, author=_BRAND.author,

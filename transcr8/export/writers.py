@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from transcr8.export import i18n
 from transcr8.export.readable import Paragrapher
 from transcr8.session import Marker, Segment, Session
 
@@ -23,6 +24,7 @@ class ExportOptions:
     logo: str = ""
     speaker_roles: bool = True        # fonction à la première prise de parole
     style: str = "bandeau"            # epure | bandeau | couverture (PDF et Word)
+    lang: str = "fr"                  # fr | en : langue des mentions du document
     brand: str = "captiv8"            # captiv8 | client | both (logo affiché ; client = opt.logo)
     client_color: bool = True         # avec le logo du client, l'accent prend la couleur du logo
 
@@ -67,7 +69,7 @@ def build(session: Session, opt: ExportOptions) -> list[Paragraph | Marker]:
     for item in session.timeline():
         if isinstance(item, Marker):
             if opt.markers:
-                out.append(item)
+                out.append(Marker(item.time, i18n.L(item.label), item.id))
                 cur = None
             continue
         text = item.display(opt.mode)
@@ -79,7 +81,7 @@ def build(session: Session, opt: ExportOptions) -> list[Paragraph | Marker]:
             continue
         first = item.speaker not in seen
         seen.add(item.speaker)
-        label = sp.label(with_role=opt.speaker_roles and first) if sp else "Intervenant"
+        label = i18n.name(sp.label(with_role=opt.speaker_roles and first)) if sp else i18n.L("Intervenant")
         cur = Paragraph(label, item.start, item.end, speaker_id=item.speaker)
         cur.add(text, item.start, item.end, item.flagged, item.id)
         out.append(cur)
@@ -90,14 +92,14 @@ def header_lines(session: Session) -> list[str]:
     lines = [session.title or "Transcription"]
     meta = []
     if session.client:
-        meta.append(f"Client : {session.client}")
+        meta.append(f"{i18n.L('Client')} : {session.client}")
     if session.place:
-        meta.append(f"Lieu : {session.place}")
+        meta.append(f"{i18n.L('Lieu')} : {session.place}")
     try:
-        meta.append("Date : " + datetime.fromisoformat(session.created).strftime("%Y-%m-%d"))
+        meta.append(i18n.L("Date") + " : " + datetime.fromisoformat(session.created).strftime("%Y-%m-%d"))
     except ValueError:
         pass
-    meta.append(f"Durée : {tc(session.duration)}")
+    meta.append(f"{i18n.L('Durée')} : {tc(session.duration)}")
     return lines + meta
 
 
@@ -117,19 +119,19 @@ def to_txt(session: Session, path: Path, opt: ExportOptions) -> Path:
     if br.mode == "client":
         left, right = "  " + (session.client or "TRANSCRIPTION").upper(), "  "
     elif br.mode == "both":
-        left, right = "  " + (session.client or "").upper() + "  ·  Transcr8 par Captiv8", "  "
+        left, right = "  " + (session.client or "").upper() + "  ·  " + i18n.L("Transcr8 par Captiv8"), "  "
     else:
-        left, right = "  TRANSCR8  ·  par Captiv8", "captiv8.live  "
+        left, right = "  TRANSCR8  ·  " + i18n.L("par Captiv8"), "captiv8.live  "
     L = [bar, left + " " * (TXT_W - len(left) - len(right)) + right, bar, ""]
     L += textwrap.wrap(session.title or "Transcription", TXT_W)
     L.append(_meta_line(session, tc).replace("&amp;", "&"))
     L.append("")
     sps = session.used_speakers()
     if sps:
-        L.append("INTERVENANTS")
+        L.append(i18n.L("INTERVENANTS"))
         for sp in sps:
             extra = ", ".join(x for x in (sp.role, sp.organization) if x)
-            L.append(f"  • {sp.name}" + (f" — {extra}" if extra else ""))
+            L.append(f"  • {i18n.name(sp.name)}" + (f" — {extra}" if extra else ""))
         L.append("")
     L += ["─" * TXT_W, ""]
     for b in build(session, opt):
@@ -149,7 +151,7 @@ def to_txt(session: Session, path: Path, opt: ExportOptions) -> Path:
         L.append("")
     L += ["─" * TXT_W]
     if br.mode != "client":
-        L.append("Transcription réalisée avec Transcr8 par Captiv8 · captiv8.live")
+        L.append(i18n.L("Transcription réalisée avec Transcr8 par Captiv8 · captiv8.live"))
     path.write_text("\n".join(L).replace("\u202f", " ").replace("\u00a0", " "), "utf-8")
     return path
 
@@ -250,7 +252,7 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
         r.font.size, r.font.color.rgb = Pt(9), (RGBColor(0xBD, 0xBD, 0xB9) if on_dark else GREY)
     # Pied de page : titre · signature · page X / Y
     fp = sec.footer.paragraphs[0]
-    credit = "" if br.mode == "client" else "  ·  Transcr8 par Captiv8  ·  captiv8.live"
+    credit = "" if br.mode == "client" else "  ·  " + i18n.L("Transcr8 par Captiv8") + "  ·  captiv8.live"
     r = fp.add_run(f"{session.title}{credit}\t\t")
     r.font.size, r.font.color.rgb = Pt(8), GREY
     _docx_field(fp, "PAGE")
@@ -271,11 +273,11 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
     if sps:
         tb = d.add_table(rows=len(sps) + 1, cols=2)
         c0 = tb.rows[0].cells[0].merge(tb.rows[0].cells[1])
-        r = c0.paragraphs[0].add_run("INTERVENANTS")
+        r = c0.paragraphs[0].add_run(i18n.L("INTERVENANTS"))
         r.bold, r.font.size, r.font.color.rgb = True, Pt(8), GREY
         for i, sp in enumerate(sps, 1):
             a, b = tb.rows[i].cells
-            a.paragraphs[0].add_run(sp.name).bold = True
+            a.paragraphs[0].add_run(i18n.name(sp.name)).bold = True
             rr = b.paragraphs[0].add_run(", ".join(x for x in (sp.role, sp.organization) if x))
             rr.font.color.rgb = GREY
         for row in tb.rows:
@@ -385,4 +387,8 @@ EXPORTERS = {
 
 def export(session: Session, kind: str, path: Path, opt: ExportOptions) -> Path:
     ext, fn = EXPORTERS[kind]
-    return fn(session, Path(path).with_suffix("." + ext), opt)
+    i18n.set_lang(opt.lang)
+    try:
+        return fn(session, Path(path).with_suffix("." + ext), opt)
+    finally:
+        i18n.set_lang("fr")   # l'affichage à l'écran reste en français

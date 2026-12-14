@@ -966,7 +966,11 @@ class MainWindow(QMainWindow):
         if self.session is None or not self.session.segments:
             QMessageBox.information(self, "Exporter", "Aucune transcription à exporter.")
             return
-        dlg = ExportDialog(self.s, self.mode.currentData(), self, client=self.session.client)
+        lang = self.session.language
+        if lang not in ("fr", "en"):   # « auto » : langue la plus parlée
+            en = sum(x.end - x.start for x in self.session.segments if x.language == "en")
+            lang = "en" if en > sum(x.end - x.start for x in self.session.segments) / 2 else "fr"
+        dlg = ExportDialog(self.s, self.mode.currentData(), self, client=self.session.client, lang=lang)
         if not dlg.exec():
             return
         kinds, opt = dlg.values()
