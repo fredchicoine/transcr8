@@ -424,3 +424,16 @@ def test_support_report(tmp_path, monkeypatch):
         reg = json.loads(z.read("reglages.json"))
     assert "systeme.json" in names and any(n.startswith("logs/") for n in names)
     assert reg["remote_token"] == "***"
+
+
+def test_caption_wrap():
+    from transcr8.ui.caption_output import items_to_runs, wrap
+    items = [{"text": "un deux trois quatre", "speaker": "A", "new_speaker": True},
+             {"text": "cinq six", "speaker": "B", "new_speaker": True}]
+    runs = items_to_runs(items, names=True)
+    lines = wrap(runs, 14, lambda t, n: len(t))          # largeur en « caractères »
+    txt = [" ".join(r.text for r in ln) for ln in lines]
+    assert txt == ["A : un deux", "trois quatre", "B : cinq six"]
+    cc = [" ".join(r.text for r in ln) for ln in wrap(items_to_runs(items, names=False, upper=True), 40,
+                                                       lambda t, n: len(t))]
+    assert cc == ["UN DEUX TROIS QUATRE", "CINQ SIX"]

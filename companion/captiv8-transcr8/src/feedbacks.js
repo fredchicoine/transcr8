@@ -27,6 +27,8 @@ function getFeedbacks(self) {
 			{ bgcolor: RED, color: WHITE, text: 'PERTE\\nSIGNAL' }, (s) => s.signal_lost),
 		monitor: flag(self, 'Écoute casque active', '', { bgcolor: combineRgb(0, 140, 60), color: WHITE },
 			(s) => s.monitor),
+		captions: flag(self, 'Sortie sous-titres active', '', { bgcolor: combineRgb(0, 90, 180), color: WHITE },
+			(s) => s.captions_out),
 		verbatim: flag(self, 'Affichage verbatim', '', { bgcolor: combineRgb(90, 90, 90), color: WHITE },
 			(s) => s.view === 'verbatim'),
 		offline: flag(self, 'Transcr8 injoignable', 'Gris foncé si Transcr8 ne répond pas',

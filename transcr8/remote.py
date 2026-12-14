@@ -41,6 +41,9 @@ ACTIONS = {
     "mute_alarm": "Couper l'alarme de perte de signal",
     "monitor_toggle": "Écoute casque (bascule)",
     "view_toggle": "Affichage verbatim / épuré (bascule)",
+    "captions_toggle": "Sortie sous-titres : afficher / masquer",
+    "captions_on": "Sortie sous-titres : afficher",
+    "captions_off": "Sortie sous-titres : masquer",
 }
 
 Handler = Callable[[str, dict], dict]

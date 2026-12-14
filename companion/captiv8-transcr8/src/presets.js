@@ -28,6 +28,7 @@ function getPresets() {
 		note: button(C, 'Note', 'NOTE\\nDiapo', 'note', ['offline'], { text: 'Diapo' }),
 		alarm: button(C, "Couper l'alarme", 'ALARME\\nOFF', 'mute_alarm', ['offline', 'signal_lost']),
 		monitor: button(C, 'Écoute casque', 'CASQUE', 'monitor_toggle', ['offline', 'monitor']),
+		captions: button(C, 'Sortie sous-titres', 'SOUS-\\nTITRES', 'captions_toggle', ['offline', 'captions']),
 		view: button(C, 'Verbatim / épuré', '$(transcr8:view)', 'view_toggle', ['offline', 'verbatim'], {}, '14'),
 		state: { ...button(I, 'État', '$(transcr8:state)\\n$(transcr8:elapsed)', 'rec_toggle', ['offline', 'recording', 'questions', 'paused', 'signal_lost'], {}, '14'), steps: [] },
 		speaker: { ...button(I, 'Intervenant', '$(transcr8:speaker)', 'rec_toggle', ['offline'], {}, 'auto'), steps: [] },

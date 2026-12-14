@@ -28,7 +28,7 @@ from transcr8.system.mac import SleepGuard, free_bytes
 from transcr8.remote import RemoteServer
 from transcr8.ui.dialogs import (CorrectionsDialog, EnrollmentReviewDialog, ExportDialog,
                                  LexiconDialog, NewSessionDialog, RecordEnrollmentDialog,
-                                 FindReplaceDialog, RemoteDialog, SegmentDialog, SpeakerDialog, VoicesDialog)
+                                 CaptionOutputDialog, FindReplaceDialog, RemoteDialog, SegmentDialog, SpeakerDialog, VoicesDialog)
 from transcr8.ui.widgets import Led, VuMeter
 
 MARKERS = [("F1", "Début période de questions"), ("F2", "Fin période de questions"),
@@ -70,6 +70,7 @@ class MainWindow(QMainWindow):
         self._stop_armed = 0.0
         self.remote: RemoteServer | None = None
         self._pending_event: dict = {}
+        self.cap_win = None
 
         from transcr8.audio.engine import AudioEngine
         self.engine = AudioEngine(self.s)
@@ -84,6 +85,8 @@ class MainWindow(QMainWindow):
         self._load_models_async()
         self._restart_input()
         QTimer.singleShot(400, self._check_recovery)
+        QApplication.instance().screenAdded.connect(self._screens_changed)
+        QApplication.instance().screenRemoved.connect(self._screens_changed)
         self._start_remote()
         gone = self.brain.purge_expired()
         if gone:
@@ -317,7 +320,11 @@ class MainWindow(QMainWindow):
         a = QAction("Stream Deck / Companion…", self)
         a.triggered.connect(self.remote_dialog)
         m.addAction(a)
-        a = QAction("Sous-titres en direct (écran, OBS, vMix)…", self)
+        a = QAction("Sortie sous-titres sur un 2e écran (switcher, projecteur)…", self)
+        a.setShortcut("Ctrl+T")
+        a.triggered.connect(self.caption_output_dialog)
+        m.addAction(a)
+        a = QAction("Sous-titres dans un navigateur (OBS, vMix, autre ordinateur)…", self)
         a.triggered.connect(self.captions_dialog)
         m.addAction(a)
         m = mb.addMenu("Aide")
@@ -969,6 +976,69 @@ class MainWindow(QMainWindow):
                         "new_speaker": i == 0 or all_segs[i - 1].speaker != seg.speaker, "id": seg.id})
         return out
 
+    def _caption_cfg(self) -> dict:
+        from transcr8.config import Settings
+        return {**Settings().captions_out, **(self.s.captions_out or {})}
+
+    def caption_output_dialog(self):
+        dlg = CaptionOutputDialog(self._caption_cfg(), self, on_apply=self._apply_caption_output)
+        dlg.exec()
+
+    def _apply_caption_output(self, cfg, display_id=None, mode=None):
+        """cfg None : arrêter la sortie. Sinon : enregistrer, changer le mode d'écran au besoin, afficher."""
+        from PySide6.QtGui import QGuiApplication
+
+        from transcr8.system import displays
+        from transcr8.ui.caption_output import CaptionWindow
+        if cfg is None:
+            if self.cap_win:
+                self.cap_win.close()
+                self.cap_win = None
+            self.status("Sortie sous-titres arrêtée.")
+            return
+        self.s.captions_out = cfg
+        self.s.save()
+        if mode is not None and display_id is not None:
+            if displays.set_mode(display_id, mode):
+                self.status(f"Écran réglé en {mode.label}.")
+            else:
+                self.status("Changement de mode impossible : l'écran garde son mode actuel.")
+        screen = next((sc for sc in QGuiApplication.screens() if sc.name() == cfg.get("screen")), None)
+        if self.cap_win is None:
+            self.cap_win = CaptionWindow(cfg, self.captions)
+            self.cap_win.destroyed.connect(lambda *_: setattr(self, "cap_win", None))
+            self.cap_win.setAttribute(Qt.WA_DeleteOnClose)
+        self.cap_win.configure(cfg)
+
+        def place():
+            w = self.cap_win
+            if w is None:
+                return
+            if screen is None:            # aperçu : fenêtre ordinaire, déplaçable
+                w.setWindowFlags(Qt.Window)
+                w.setCursor(Qt.ArrowCursor)
+                w.resize(960, 540)
+                w.show()
+            else:
+                w.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+                w.setCursor(Qt.BlankCursor)
+                w.setScreen(screen)
+                w.setGeometry(screen.geometry())
+                w.show()
+                displays.raise_above_menu_bar(w)
+            self.activateWindow()          # le clavier reste à l'opérateur
+        QTimer.singleShot(1500 if mode is not None else 0, place)   # laisse l'écran changer de mode
+        self.status("Sortie sous-titres active" + (f" sur {screen.name()}" if screen else " (aperçu)")
+                    + ". Échap sur la sortie ou Ctrl+T pour la régler.")
+
+    def _screens_changed(self, *_):
+        from PySide6.QtGui import QGuiApplication
+        n = len(QGuiApplication.screens())
+        self.status(f"Écrans détectés : {n}. Menu Télécommande → Sortie sous-titres pour l'utiliser."
+                    if n > 1 else "Un seul écran détecté.")
+        if self.cap_win and self.cap_win.screen() not in QGuiApplication.screens():
+            self.cap_win.close()
+
     def captions_dialog(self):
         if not self.remote:
             QMessageBox.information(self, "Sous-titres en direct",
@@ -1054,6 +1124,13 @@ class MainWindow(QMainWindow):
         if name == "monitor_toggle":
             self.mon_on.setChecked(not self.mon_on.isChecked())
             return {"message": "Écoute " + ("active" if self.mon_on.isChecked() else "coupée")}
+        if name in ("captions_on", "captions_off", "captions_toggle"):
+            on = name == "captions_on" or (name == "captions_toggle" and self.cap_win is None)
+            if on and self.cap_win is None:
+                self._apply_caption_output(self._caption_cfg())
+            elif not on:
+                self._apply_caption_output(None)
+            return {"message": "Sous-titres " + ("affichés" if on else "masqués")}
         if name == "view_toggle":
             self.mode.setCurrentIndex(1 - self.mode.currentIndex())
             return {"message": self.mode.currentText()}
@@ -1078,6 +1155,7 @@ class MainWindow(QMainWindow):
             "signal_lost": self.alarm.isVisible(),
             "alarm": self._alarm_on,
             "monitor": self.mon_on.isChecked(),
+            "captions_out": self.cap_win is not None,
             "view": self.mode.currentData(),
             "session": s.title if s else "",
             "speaker": speaker,

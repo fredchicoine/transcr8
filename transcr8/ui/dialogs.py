@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -643,3 +644,204 @@ class FindReplaceDialog(QDialog):
     def values(self) -> dict:
         return {"find": self.find.text(), "replace": self.repl.text(), "case": self.case.isChecked(),
                 "whole": self.whole.isChecked(), "learn": self.learn.isChecked()}
+
+
+class CaptionOutputDialog(QDialog):
+    """Réglages de la sortie sous-titres : écran, résolution/fréquence, fond (key), texte, noms ou CC."""
+
+    def __init__(self, cfg: dict, parent=None, on_apply=None):
+        super().__init__(parent)
+        from PySide6.QtGui import QGuiApplication
+
+        from transcr8.ui.caption_output import BACKGROUNDS
+        self.setWindowTitle("Sortie sous-titres — 2e écran")
+        self.setMinimumWidth(560)
+        self.cfg = dict(cfg)
+        self._on_apply = on_apply
+        f = QFormLayout(self)
+
+        self.screen = QComboBox()
+        self.mode = QComboBox()
+        f.addRow("Écran de sortie", self.screen)
+        f.addRow("Résolution / fréquence", self.mode)
+        note = QLabel("Les Mac sortent en progressif. Pour du 1080i 59,94 ou 29,97 vers un switcher SDI, choisissez "
+                      "1920 × 1080 à 59,94 Hz et réglez le convertisseur HDMI → SDI (Blackmagic, Decimator…) en 1080i. "
+                      "Le mode est rétabli à la fermeture de session.", objectName="muted", wordWrap=True)
+        f.addRow(note)
+
+        self.bg = QComboBox()
+        for label, col, fg in BACKGROUNDS:
+            self.bg.addItem(label, (col, fg))
+        self.bg.addItem("Autre couleur…", None)
+        self.bg_btn = QPushButton()
+        self.fg_btn = QPushButton()
+        self.name_btn = QPushButton()
+        row = QHBoxLayout()
+        row.addWidget(self.bg, 1)
+        row.addWidget(self.bg_btn)
+        f.addRow("Fond", row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Texte"))
+        row.addWidget(self.fg_btn)
+        row.addWidget(QLabel("Noms"))
+        row.addWidget(self.name_btn)
+        row.addStretch(1)
+        f.addRow("Couleurs", row)
+
+        self.size = QSpinBox()
+        self.size.setRange(20, 200)
+        self.size.setSuffix(" px (en 1080)")
+        self.lines = QSpinBox()
+        self.lines.setRange(1, 6)
+        row = QHBoxLayout()
+        row.addWidget(self.size)
+        row.addWidget(QLabel("Lignes"))
+        row.addWidget(self.lines)
+        row.addStretch(1)
+        f.addRow("Taille du texte", row)
+
+        self.names = QComboBox()
+        self.names.addItem("Avec le nom des intervenants", True)
+        self.names.addItem("CC seulement (sans noms)", False)
+        f.addRow("Contenu", self.names)
+        self.position = QComboBox()
+        for lab, code in (("En bas", "bottom"), ("En haut", "top"), ("Au centre", "middle")):
+            self.position.addItem(lab, code)
+        self.align = QComboBox()
+        for lab, code in (("Aligné à gauche", "left"), ("Centré", "center")):
+            self.align.addItem(lab, code)
+        row = QHBoxLayout()
+        row.addWidget(self.position)
+        row.addWidget(self.align)
+        f.addRow("Position", row)
+        self.margin = QSpinBox()
+        self.margin.setRange(0, 20)
+        self.margin.setSuffix(" % (zone de sécurité)")
+        f.addRow("Marge", self.margin)
+        self.upper = QCheckBox("Majuscules (style CC télé)")
+        self.outline = QCheckBox("Contour noir autour des lettres (incrustation sur image)")
+        f.addRow(self.upper)
+        f.addRow(self.outline)
+
+        bb = QDialogButtonBox()
+        self.b_apply = bb.addButton("Démarrer / appliquer", QDialogButtonBox.AcceptRole)
+        self.b_stop = bb.addButton("Arrêter la sortie", QDialogButtonBox.DestructiveRole)
+        bb.addButton("Fermer", QDialogButtonBox.RejectRole)
+        self.b_apply.clicked.connect(self._apply)
+        self.b_stop.clicked.connect(lambda: self._on_apply and self._on_apply(None))
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+        self._load()
+        self.screen.currentIndexChanged.connect(self._fill_modes)
+        self.bg.currentIndexChanged.connect(self._bg_changed)
+        for b, key in ((self.bg_btn, "bg"), (self.fg_btn, "fg"), (self.name_btn, "name_color")):
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._fill_screens)
+        app.screenRemoved.connect(self._fill_screens)
+
+    # ---- écrans ----
+    def _fill_screens(self, *_):
+        from PySide6.QtGui import QGuiApplication
+        cur = self.screen.currentData() or self.cfg.get("screen", "")
+        self.screen.blockSignals(True)
+        self.screen.clear()
+        self.screen.addItem("Fenêtre d'aperçu (sur cet écran)", "")
+        prim = QGuiApplication.primaryScreen()
+        for sc in QGuiApplication.screens():
+            g = sc.geometry()
+            tag = " — écran principal" if sc is prim else ""
+            self.screen.addItem(f"{sc.name()}  ({g.width()} × {g.height()}){tag}", sc.name())
+        i = self.screen.findData(cur)
+        if i < 0 and len(QGuiApplication.screens()) > 1:      # un 2e écran vient d'être branché : on le propose
+            i = next((k for k in range(1, self.screen.count()) if self.screen.itemData(k) != prim.name()), 0)
+        self.screen.setCurrentIndex(max(0, i))
+        self.screen.blockSignals(False)
+        self._fill_modes()
+
+    def _screen_obj(self):
+        from PySide6.QtGui import QGuiApplication
+        name = self.screen.currentData()
+        return next((s for s in QGuiApplication.screens() if s.name() == name), None) if name else None
+
+    def _fill_modes(self, *_):
+        from transcr8.system import displays
+        self.mode.clear()
+        sc = self._screen_obj()
+        self.mode.addItem("Mode actuel de l'écran", "")
+        if sc is None:
+            self.mode.setEnabled(False)
+            return
+        self.mode.setEnabled(True)
+        did = displays.display_id_for(sc.geometry())
+        cur = displays.current_mode(did)
+        self._modes = {m.key: m for m in displays.modes(did)}
+        self._did = did
+        if cur:
+            self.mode.setItemText(0, f"Mode actuel : {cur.label}")
+        elif sc.refreshRate():
+            self.mode.setItemText(0, f"Mode actuel : {sc.geometry().width()} × {sc.geometry().height()} "
+                                     f"à {sc.refreshRate():.2f} Hz".replace(".", ","))
+        for k, m in self._modes.items():
+            self.mode.addItem(m.label, k)
+        i = self.mode.findData(self.cfg.get("mode", ""))
+        self.mode.setCurrentIndex(max(0, i))
+
+    # ---- couleurs ----
+    def _swatch(self, b, col):
+        b.setText(col.upper())
+        b.setStyleSheet(f"background:{col}; color:{'#000' if QColor(col).lightness() > 140 else '#fff'};"
+                        "min-width:80px;")
+
+    def _bg_changed(self, *_):
+        d = self.bg.currentData()
+        if d is None:
+            self._pick("bg")
+            return
+        self.cfg["bg"], self.cfg["fg"] = d
+        self._swatch(self.bg_btn, self.cfg["bg"])
+        self._swatch(self.fg_btn, self.cfg["fg"])
+
+    def _pick(self, key):
+        from PySide6.QtWidgets import QColorDialog
+        c = QColorDialog.getColor(QColor(self.cfg.get(key, "#000000")), self, "Couleur")
+        if c.isValid():
+            self.cfg[key] = c.name()
+            self._swatch({"bg": self.bg_btn, "fg": self.fg_btn, "name_color": self.name_btn}[key], c.name())
+
+    def _load(self):
+        c = self.cfg
+        self._fill_screens()
+        i = next((k for k in range(self.bg.count() - 1) if self.bg.itemData(k)[0].lower() == c["bg"].lower()),
+                 self.bg.count() - 1)
+        self.bg.blockSignals(True)
+        self.bg.setCurrentIndex(i)
+        self.bg.blockSignals(False)
+        self._swatch(self.bg_btn, c["bg"])
+        self._swatch(self.fg_btn, c["fg"])
+        self._swatch(self.name_btn, c["name_color"])
+        self.size.setValue(int(c["size"]))
+        self.lines.setValue(int(c["lines"]))
+        self.names.setCurrentIndex(0 if c["names"] else 1)
+        self.position.setCurrentIndex(max(0, self.position.findData(c["position"])))
+        self.align.setCurrentIndex(max(0, self.align.findData(c["align"])))
+        self.margin.setValue(int(c["margin"]))
+        self.upper.setChecked(bool(c["upper"]))
+        self.outline.setChecked(bool(c["outline"]))
+
+    def values(self) -> dict:
+        c = dict(self.cfg)
+        c.update(screen=self.screen.currentData() or "", mode=self.mode.currentData() or "",
+                 size=self.size.value(), lines=self.lines.value(), names=self.names.currentData(),
+                 position=self.position.currentData(), align=self.align.currentData(),
+                 margin=self.margin.value(), upper=self.upper.isChecked(), outline=self.outline.isChecked())
+        return c
+
+    def selected_mode(self):
+        k = self.mode.currentData()
+        return (getattr(self, "_did", None), getattr(self, "_modes", {}).get(k)) if k else (None, None)
+
+    def _apply(self):
+        if self._on_apply:
+            self._on_apply(self.values(), *self.selected_mode())

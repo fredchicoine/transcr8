@@ -181,6 +181,21 @@ cd companion/captiv8-transcr8 && npm install && npm run package
 
 ---
 
+## Sous-titres en direct (switcher, projecteur, OBS)
+
+**Sur un 2e écran ou un switcher** : *Télécommande > Sortie sous-titres sur un 2e écran* (⌘ T).
+Transcr8 détecte les écrans branchés. Sur l'écran choisi, il affiche les sous-titres en plein écran.
+
+- **Fond** : noir (luma key), blanc (luma inversé), vert ou bleu (chroma key), ou toute autre couleur.
+- **Résolution et fréquence** : les modes que propose l'écran ou le convertisseur, par exemple 1080p 59,94, 1080p 29,97 ou 720p 59,94.
+- **Taille du texte, nombre de lignes, position, alignement et marge de sécurité.** Majuscules et contour noir en option.
+- **Contenu** : avec le nom des intervenants, ou CC seulement.
+- **Entrelacé (1080i 59,94 / 29,97)** : un Mac sort seulement en progressif. Choisissez 1920 × 1080 à 59,94 Hz. Réglez ensuite le convertisseur HDMI → SDI (Blackmagic, Decimator…) pour qu'il sorte en 1080i.
+- Échap ferme la sortie. Le mode d'écran revient à la normale à la fin de la session.
+- Le Stream Deck a un bouton **SOUS-TITRES**, qui est bleu quand la sortie est active.
+
+**Dans un navigateur, OBS ou vMix** : *Télécommande > Sous-titres dans un navigateur* donne l'adresse de la page, avec ses options (fond, taille, noms).
+
 ## Préparer un événement avec le client
 
 Tout est dans `docs/client/`. Le client reçoit **une seule page** : `Transcr8_Guide_preparation_client.pdf` (ou `Transcr8_Client_preparation_guide.pdf` en anglais). On lui demande un courriel, environ une semaine avant l'événement, avec ce qu'il a déjà :

@@ -38,6 +38,9 @@ function getActions(self) {
 		mute_alarm: simple(self, 'mute_alarm', "Couper l'alarme de perte de signal"),
 		monitor_toggle: simple(self, 'monitor_toggle', 'Écoute casque : on / off'),
 		view_toggle: simple(self, 'view_toggle', 'Affichage verbatim / épuré'),
+		captions_toggle: simple(self, 'captions_toggle', 'Sortie sous-titres (2e écran) : on / off'),
+		captions_on: simple(self, 'captions_on', 'Sortie sous-titres : démarrer'),
+		captions_off: simple(self, 'captions_off', 'Sortie sous-titres : arrêter'),
 	}
 }
 module.exports = { getActions }

@@ -86,6 +86,11 @@ class Settings:
     remote_port: int = 8765
     remote_lan: bool = False          # False : seulement ce Mac (127.0.0.1)
     remote_token: str = ""
+    # Sortie sous-titres (2e écran)
+    captions_out: dict = field(default_factory=lambda: {
+        "screen": "", "mode": "", "bg": "#000000", "fg": "#ffffff", "name_color": "#ffcc00", "size": 60,
+        "lines": 2, "names": True, "position": "bottom", "align": "left", "font": "Helvetica Neue",
+        "upper": False, "outline": False, "margin": 6, "dim_old": False})
 
     @classmethod
     def path(cls) -> Path:
