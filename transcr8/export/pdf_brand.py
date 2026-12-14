@@ -199,26 +199,78 @@ def _turns_single(items, opt, tc, width, name_style) -> list:
     return flows
 
 
-# ---------------------------------------------------------------- décor des pages
-def _logo(c, x, y, size, badge=False):
+# ---------------------------------------------------------------- marque (Captiv8 ou client)
+class Brand:
+    """Quel logo et quelle signature afficher.
+    mode « captiv8 » : logo et signature Captiv8 (défaut)
+    mode « client »  : logo du client à la place de Captiv8, aucune mention de Captiv8
+    mode « both »    : logo du client en vedette, petit logo et signature Captiv8 en pied de page"""
+
+    def __init__(self, session: Session, opt=None):
+        client_logo = getattr(opt, "logo", "") or ""
+        mode = getattr(opt, "brand", "captiv8")
+        has_client = bool(client_logo) and Path(client_logo).exists()
+        if not has_client:
+            mode = "captiv8"
+        self.mode = mode
+        c8 = str(asset("captiv8_256.png"))
+        self.logo = client_logo if mode in ("client", "both") else c8
+        self.footer_logo = None if mode == "client" else c8
+        if mode == "captiv8":
+            self.name, self.sub = "Transcr8", "par Captiv8"
+            self.credit_bold, self.credit = "Transcr8", "par Captiv8  ·  captiv8.live"
+        elif mode == "both":
+            self.name, self.sub = session.client or "", ""
+            self.credit_bold, self.credit = "Transcr8", "par Captiv8  ·  captiv8.live"
+        else:
+            self.name, self.sub = session.client or "", ""
+            self.credit_bold, self.credit = session.client or "", ""
+        self.author = session.client if mode == "client" and session.client else "Captiv8"
+
+
+_BRAND: Brand | None = None
+
+
+def _fit(path: str, bw: float, bh: float) -> tuple[float, float]:
+    from reportlab.lib.utils import ImageReader
+    iw, ih = ImageReader(path).getSize()
+    s = min(bw / iw, bh / ih)
+    return iw * s, ih * s
+
+
+def _draw_fit(c, path, x, y, bw, bh, align="left", badge=False) -> float:
+    """Dessine un logo dans une boîte en gardant ses proportions ; retourne la largeur utilisée."""
+    w, h = _fit(path, bw, bh)
+    if align == "right":
+        x = x - w
+    y = y + (bh - h) / 2
     if badge:
         c.setFillColor(colors.white)
-        c.roundRect(x - 3, y - 3, size + 6, size + 6, 5, stroke=0, fill=1)
-    c.drawImage(str(asset("captiv8_256.png")), x, y, size, size, mask="auto")
+        c.roundRect(x - 3, y - 3, w + 6, h + 6, 5, stroke=0, fill=1)
+    c.drawImage(path, x, y, w, h, mask="auto")
+    return w
+
+
+# ---------------------------------------------------------------- décor des pages
+def _logo(c, x, y, size, badge=False, align="left", path=None) -> float:
+    p = path or (_BRAND.logo if _BRAND else str(asset("captiv8_256.png")))
+    return _draw_fit(c, p, x, y, size * 3.5, size, align, badge)
 
 
 def _footer(c, session, dark_rule=False):
     c.setStrokeColor(RED if dark_rule else RULE)
     c.setLineWidth(0.8 if dark_rule else 0.5)
     c.line(M, 1.55 * cm, W - M, 1.55 * cm)
-    _logo(c, M, 0.75 * cm, 0.55 * cm)
+    b = _BRAND
+    x = M
+    if b.footer_logo:
+        x += _draw_fit(c, b.footer_logo, M, 0.75 * cm, 0.55 * cm, 0.55 * cm) + 0.2 * cm
     c.setFont("Helvetica-Bold", 7.5)
     c.setFillColor(INK)
-    c.drawString(M + 0.75 * cm, 0.98 * cm, "Transcr8")
+    c.drawString(x, 0.98 * cm, b.credit_bold)
     c.setFont("Helvetica", 7.5)
     c.setFillColor(GREY)
-    c.drawString(M + 0.75 * cm + c.stringWidth("Transcr8 ", "Helvetica-Bold", 7.5), 0.98 * cm,
-                 "par Captiv8  ·  captiv8.live")
+    c.drawString(x + c.stringWidth(b.credit_bold + " ", "Helvetica-Bold", 7.5), 0.98 * cm, b.credit)
 
 
 def _page_epure(c, session, first: bool):
@@ -226,7 +278,7 @@ def _page_epure(c, session, first: bool):
         c.setFont("Helvetica", 8)
         c.setFillColor(GREY)
         c.drawString(M, H - 1.3 * cm, (session.title or "Transcription")[:90])
-        _logo(c, W - M - 0.6 * cm, H - 1.5 * cm, 0.6 * cm)
+        _logo(c, W - M, H - 1.5 * cm, 0.6 * cm, align="right")
         c.setStrokeColor(RULE)
         c.setLineWidth(0.5)
         c.line(M, H - 1.7 * cm, W - M, H - 1.7 * cm)
@@ -240,13 +292,15 @@ def _page_bandeau(c, session, first: bool):
     c.setFillColor(RED)
     c.rect(0, H - bh - 0.12 * cm, W, 0.12 * cm, stroke=0, fill=1)
     ls = 1.15 * cm if first else 0.7 * cm
-    _logo(c, M, H - bh / 2 - ls / 2, ls, badge=True)
+    lw = _logo(c, M, H - bh / 2 - ls / 2, ls, badge=True)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 15 if first else 10)
-    c.drawString(M + ls + 0.45 * cm, H - bh / 2 - (5 if first else 3.5), "TRANSCRIPTION")
+    c.drawString(M + lw + 0.45 * cm, H - bh / 2 - (5 if first else 3.5), "TRANSCRIPTION")
     c.setFont("Helvetica", 9 if first else 8)
     c.setFillColor(colors.HexColor("#bdbdb9"))
-    c.drawRightString(W - M, H - bh / 2 - 3, "Transcr8 · Captiv8" if first else (session.title or "")[:70])
+    right = ("Transcr8 · Captiv8" if _BRAND.mode != "client" else (session.client or "")) if first \
+        else (session.title or "")[:70]
+    c.drawRightString(W - M, H - bh / 2 - 3, right)
     _footer(c, session, dark_rule=True)
 
 
@@ -255,8 +309,14 @@ def _page_cover(c, session):
     c.setFillColor(INK)
     c.rect(0, 0, W, H, stroke=0, fill=1)
     c.setFillColor(colors.white)
-    c.circle(W / 2, H - 7.2 * cm, 2.6 * cm, stroke=0, fill=1)
-    c.drawImage(str(asset("captiv8_256.png")), W / 2 - 2.15 * cm, H - 9.35 * cm, 4.3 * cm, 4.3 * cm, mask="auto")
+    if _BRAND.mode == "captiv8":
+        c.circle(W / 2, H - 7.2 * cm, 2.6 * cm, stroke=0, fill=1)
+        c.drawImage(_BRAND.logo, W / 2 - 2.15 * cm, H - 9.35 * cm, 4.3 * cm, 4.3 * cm, mask="auto")
+    else:   # logo client : carte blanche arrondie, proportions respectées
+        w, h = _fit(_BRAND.logo, 9 * cm, 4.2 * cm)
+        c.roundRect(W / 2 - w / 2 - 0.6 * cm, H - 7.2 * cm - h / 2 - 0.6 * cm, w + 1.2 * cm, h + 1.2 * cm,
+                    10, stroke=0, fill=1)
+        c.drawImage(_BRAND.logo, W / 2 - w / 2, H - 7.2 * cm - h / 2, w, h, mask="auto")
     c.setFillColor(RED)
     c.rect(W / 2 - 1.2 * cm, H - 10.6 * cm, 2.4 * cm, 0.12 * cm, stroke=0, fill=1)
     c.setFillColor(colors.HexColor("#bdbdb9"))
@@ -283,6 +343,8 @@ def _cover_flows(session, tc, width):
 
 
 def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure") -> Path:
+    global _BRAND
+    _BRAND = Brand(session, opt)
     width = W - 2 * M
     first_top = {"epure": 1.6 * cm, "bandeau": 3.0 * cm, "couverture": 2.2 * cm}[style]
     later_top = {"epure": 2.3 * cm, "bandeau": 2.3 * cm, "couverture": 2.2 * cm}[style]
@@ -304,11 +366,12 @@ def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure
         _page_cover(c, session)
         c.setFont("Helvetica", 8)
         c.setFillColor(colors.HexColor("#9a9a96"))
-        c.drawCentredString(W / 2, 1.3 * cm, "Transcr8 par Captiv8  ·  captiv8.live")
+        if _BRAND.mode != "client":
+            c.drawCentredString(W / 2, 1.3 * cm, "Transcr8 par Captiv8  ·  captiv8.live")
         c.restoreState()
 
-    doc = BaseDocTemplate(str(path), pagesize=LETTER, title=session.title, author="Captiv8",
-                          creator="Transcr8 par Captiv8")
+    doc = BaseDocTemplate(str(path), pagesize=LETTER, title=session.title, author=_BRAND.author,
+                          creator="Transcr8")
     f_first = Frame(M, 2.0 * cm, width, H - first_top - 2.0 * cm, id="first", leftPadding=0, rightPadding=0)
     f_later = Frame(M, 2.0 * cm, width, H - later_top - 2.0 * cm, id="later", leftPadding=0, rightPadding=0)
     f_cover = Frame(M, 2.0 * cm, width, H - 2.0 * cm, id="cover", leftPadding=0, rightPadding=0)
@@ -326,10 +389,14 @@ def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure
     else:
         story.append(NextPageTemplate("later"))
         if style == "epure":
-            head = Table([[Image(str(asset("captiv8_256.png")), 1.5 * cm, 1.5 * cm),
-                           [P("Transcr8", _s("b", fontName="Helvetica-Bold", fontSize=13, leading=15)),
-                            P("par Captiv8", META)]]],
-                         colWidths=[1.9 * cm, width - 1.9 * cm])
+            lw, lh = _fit(_BRAND.logo, 5.5 * cm, 1.5 * cm)
+            txt = []
+            if _BRAND.name:
+                txt.append(P(safe(_BRAND.name), _s("b", fontName="Helvetica-Bold", fontSize=13, leading=15)))
+            if _BRAND.sub:
+                txt.append(P(_BRAND.sub, META))
+            head = Table([[Image(_BRAND.logo, lw, lh), txt]],
+                         colWidths=[lw + 0.4 * cm, width - lw - 0.4 * cm])
             head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
             story += [head, Spacer(1, 14)]
         story += [P(safe(session.title or "Transcription"), TITLE), Spacer(1, 4), P(_meta_line(session, tc), META)]

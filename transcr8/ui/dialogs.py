@@ -428,7 +428,7 @@ class VoicesDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, settings, mode: str, parent=None):
+    def __init__(self, settings, mode: str, parent=None, client: str = ""):
         super().__init__(parent)
         self.setWindowTitle("Exporter la transcription")
         self.setMinimumWidth(460)
@@ -468,14 +468,24 @@ class ExportDialog(QDialog):
         self.offset.setValue(settings.timecode_offset)
         f.addRow("Décalage timecode (vidéo)", self.offset)
         lrow = QHBoxLayout()
-        self.logo = QLineEdit(settings.export_logo)
+        self.brand = QComboBox()
+        self.brand.addItem("Captiv8", "captiv8")
+        self.brand.addItem("Logo du client (à la place de Captiv8)", "client")
+        self.brand.addItem("Logo du client + Captiv8 discret en pied de page", "both")
+        self.brand.setCurrentIndex(max(0, self.brand.findData(settings.export_brand)))
+        f.addRow("Logo affiché", self.brand)
+        remembered = settings.client_logos.get(client, "") if client else ""
+        self.logo = QLineEdit(remembered or settings.export_logo)
+        self.logo.setPlaceholderText("PNG ou JPG du client")
         b = QPushButton("…")
         b.clicked.connect(self._logo)
         lrow.addWidget(self.logo)
         lrow.addWidget(b)
         lw = QWidget()
         lw.setLayout(lrow)
-        f.addRow("Logo (Word/PDF)", lw)
+        f.addRow("Logo du client", lw)
+        self.brand.currentIndexChanged.connect(lambda: lw.setEnabled(self.brand.currentData() != "captiv8"))
+        lw.setEnabled(self.brand.currentData() != "captiv8")
         f.addRow(_buttons(self, "Exporter"))
 
     def _logo(self):
@@ -483,9 +493,15 @@ class ExportDialog(QDialog):
         if p:
             self.logo.setText(p)
 
+    def accept(self):
+        if self.brand.currentData() != "captiv8" and not Path(self.logo.text()).is_file():
+            QMessageBox.warning(self, "Logo du client", "Choisissez le fichier du logo du client (PNG ou JPG).")
+            return
+        super().accept()
+
     def values(self) -> tuple[list[str], ExportOptions]:
         kinds = [k for k, c in self.checks.items() if c.isChecked()]
         return kinds, ExportOptions(mode=self.mode.currentData(), timestamps=self.ts.isChecked(),
                                     offset=self.offset.value(), markers=self.markers.isChecked(),
                                     highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
-                                    style=self.style.currentData())
+                                    style=self.style.currentData(), brand=self.brand.currentData())

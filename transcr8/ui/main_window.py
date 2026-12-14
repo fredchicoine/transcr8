@@ -802,12 +802,14 @@ class MainWindow(QMainWindow):
         if self.session is None or not self.session.segments:
             QMessageBox.information(self, "Exporter", "Aucune transcription à exporter.")
             return
-        dlg = ExportDialog(self.s, self.mode.currentData(), self)
+        dlg = ExportDialog(self.s, self.mode.currentData(), self, client=self.session.client)
         if not dlg.exec():
             return
         kinds, opt = dlg.values()
         self.s.export_logo, self.s.export_timestamps, self.s.timecode_offset = opt.logo, opt.timestamps, opt.offset
-        self.s.export_style = opt.style
+        self.s.export_style, self.s.export_brand = opt.style, opt.brand
+        if opt.brand != "captiv8" and self.session.client and opt.logo:
+            self.s.client_logos[self.session.client] = opt.logo   # retrouvé à la prochaine session de ce client
         self.s.save()
         base = self.session.dir / ("Transcription - " + "".join(
             c if c.isalnum() or c in " -_" else "_" for c in self.session.title))

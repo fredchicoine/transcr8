@@ -23,6 +23,7 @@ class ExportOptions:
     logo: str = ""
     speaker_roles: bool = True        # fonction à la première prise de parole
     style: str = "epure"              # epure | bandeau | couverture (PDF et Word)
+    brand: str = "captiv8"            # captiv8 | client | both (logo affiché ; client = opt.logo)
 
 
 @dataclass
@@ -109,8 +110,15 @@ TXT_W = 78
 
 def to_txt(session: Session, path: Path, opt: ExportOptions) -> Path:
     from transcr8.export.pdf_brand import _meta_line
+    from transcr8.export.pdf_brand import Brand
+    br = Brand(session, opt)
     bar = "═" * TXT_W
-    left, right = "  TRANSCR8  ·  par Captiv8", "captiv8.live  "
+    if br.mode == "client":
+        left, right = "  " + (session.client or "TRANSCRIPTION").upper(), "  "
+    elif br.mode == "both":
+        left, right = "  " + (session.client or "").upper() + "  ·  Transcr8 par Captiv8", "  "
+    else:
+        left, right = "  TRANSCR8  ·  par Captiv8", "captiv8.live  "
     L = [bar, left + " " * (TXT_W - len(left) - len(right)) + right, bar, ""]
     L += textwrap.wrap(session.title or "Transcription", TXT_W)
     L.append(_meta_line(session, tc).replace("&amp;", "&"))
@@ -138,7 +146,9 @@ def to_txt(session: Session, path: Path, opt: ExportOptions) -> Path:
             L += textwrap.wrap(" ".join(t for t, _ in bl), TXT_W)
             L.append("")
         L.append("")
-    L += ["─" * TXT_W, "Transcription réalisée avec Transcr8 par Captiv8 · captiv8.live"]
+    L += ["─" * TXT_W]
+    if br.mode != "client":
+        L.append("Transcription réalisée avec Transcr8 par Captiv8 · captiv8.live")
     path.write_text("\n".join(L).replace("\u202f", " ").replace("\u00a0", " "), "utf-8")
     return path
 
@@ -203,23 +213,27 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
     sec.left_margin = sec.right_margin = Cm(2.2)
     sec.top_margin = Cm(2.2)
     sec.bottom_margin = Cm(2.0)
-    # En-tête Captiv8 sur chaque page
+    from transcr8.export.pdf_brand import Brand, _fit
+    br = Brand(session, opt)
+    # En-tête sur chaque page : logo Captiv8 ou logo du client
     hp = sec.header.paragraphs[0]
-    hp.add_run().add_picture(str(asset("captiv8_256.png")), height=Cm(0.75))
-    r = hp.add_run("   Transcr8")
-    r.bold, r.font.size = True, Pt(9)
-    r = hp.add_run("  par Captiv8")
-    r.font.size, r.font.color.rgb = Pt(9), GREY
-    # Pied de page : titre · page X / Y
+    lw, lh = _fit(br.logo, 5.0, 1.0)          # proportions (en cm)
+    hp.add_run().add_picture(br.logo, width=Cm(lw), height=Cm(lh))
+    if br.name:
+        r = hp.add_run("   " + br.name)
+        r.bold, r.font.size = True, Pt(9)
+    if br.sub:
+        r = hp.add_run("  " + br.sub)
+        r.font.size, r.font.color.rgb = Pt(9), GREY
+    # Pied de page : titre · signature · page X / Y
     fp = sec.footer.paragraphs[0]
-    r = fp.add_run(f"{session.title}  ·  Transcr8 par Captiv8  ·  captiv8.live\t\t")
+    credit = "" if br.mode == "client" else "  ·  Transcr8 par Captiv8  ·  captiv8.live"
+    r = fp.add_run(f"{session.title}{credit}\t\t")
     r.font.size, r.font.color.rgb = Pt(8), GREY
     _docx_field(fp, "PAGE")
     fp.add_run(" / ").font.size = Pt(8)
     _docx_field(fp, "NUMPAGES")
 
-    if opt.logo and Path(opt.logo).exists():
-        d.add_picture(opt.logo, width=Cm(3.5))
     t = d.add_paragraph()
     r = t.add_run(session.title or "Transcription")
     r.bold, r.font.size = True, Pt(22)
@@ -254,29 +268,32 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
             r = p.add_run(f"——  {b.label.upper()}" + (f"   {tc(b.time, opt.offset)}" if opt.timestamps else "") + "  ——")
             r.bold, r.font.size, r.font.color.rgb = True, Pt(8.5), RED
             continue
+        # Style A « Épuré » : nom à gauche, paragraphes aérés à droite
         name, _, role = b.speaker.partition(" (")
-        p = d.add_paragraph()
-        p.paragraph_format.space_before = Pt(12)
-        p.paragraph_format.space_after = Pt(4)
-        p.paragraph_format.keep_with_next = True
-        r = p.add_run(name)
-        r.bold, r.font.color.rgb = True, RED
-        if role:
-            r = p.add_run("   " + role.rstrip(")"))
-            r.font.size, r.font.color.rgb = Pt(9), GREY
-        if opt.timestamps:
-            r = p.add_run("   " + tc(b.start, opt.offset))
-            r.font.size, r.font.color.rgb = Pt(9), GREY
-        for bl in b.blocks:
-            body = d.add_paragraph()
-            body.paragraph_format.left_indent = Cm(0.45)
+        tb = d.add_table(rows=1, cols=2)
+        tb.autofit = False
+        left, right = tb.rows[0].cells
+        for col, wdt in zip(tb.columns, (Cm(4.0), Cm(12.6))):
+            col.width = wdt
+            for cell in col.cells:
+                cell.width = wdt
+        lp = left.paragraphs[0]
+        r = lp.add_run(name)
+        r.bold, r.font.size, r.font.color.rgb = True, Pt(10.5), RED
+        for extra in ([role.rstrip(")")] if role else []) + ([tc(b.start, opt.offset)] if opt.timestamps else []):
+            q = left.add_paragraph()
+            q.paragraph_format.space_after = Pt(0)
+            rr = q.add_run(extra)
+            rr.font.size, rr.font.color.rgb = Pt(8.5), GREY
+        for k, bl in enumerate(b.blocks):
+            body = right.paragraphs[0] if k == 0 else right.add_paragraph()
             body.paragraph_format.space_after = Pt(8)
-            _docx_left_bar(body)
             for i, (txt, unc) in enumerate(bl):
                 run = body.add_run(("" if i == 0 else " ") + txt)
                 if unc and opt.highlight_uncertain:
                     run.font.highlight_color = WD_COLOR_INDEX.YELLOW
-    d.core_properties.author = "Captiv8"
+        d.add_paragraph().paragraph_format.space_after = Pt(2)
+    d.core_properties.author = br.author
     d.core_properties.title = session.title
     d.save(str(path))
     return path

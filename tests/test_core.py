@@ -212,3 +212,22 @@ def test_exports(tmp_path):
     srt = (tmp_path / "out.srt").read_text("utf-8")
     assert "00:00:07,000 --> 00:00:09,000" in srt
     assert json.loads((tmp_path / "out.json").read_text("utf-8"))["title"] == "Colloque cardio"
+
+
+def test_client_logo_modes(tmp_path):
+    from PIL import Image
+    logo = tmp_path / "client.png"
+    Image.new("RGB", (800, 300), (0, 90, 150)).save(logo)   # logo large (proportions gardées)
+    s = Session(tmp_path / "s", "Assemblée", "Client X")
+    s.add_speaker(Speaker("a", "Marie"))
+    s.add_segment(Segment(0, 2, "Bonjour à tous.", "a", "fr"))
+    for brand in ("captiv8", "client", "both"):
+        for kind in ("PDF", "Word (.docx)", "Texte (.txt)"):
+            p = export(s, kind, tmp_path / f"o_{brand}", ExportOptions(logo=str(logo), brand=brand))
+            assert p.stat().st_size > 100
+    assert "Captiv8" not in (tmp_path / "o_client.txt").read_text("utf-8")
+    assert "CLIENT X" in (tmp_path / "o_client.txt").read_text("utf-8")
+    assert "Captiv8" in (tmp_path / "o_both.txt").read_text("utf-8")
+    # sans fichier de logo, on revient à Captiv8
+    p = export(s, "Texte (.txt)", tmp_path / "o_none", ExportOptions(logo="", brand="client"))
+    assert "Captiv8" in p.read_text("utf-8")
