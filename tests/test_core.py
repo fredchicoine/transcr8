@@ -489,3 +489,33 @@ def test_summary_and_translation(tmp_path):
     assert "EN:La clairance" in t
     tr2 = translate_session(s, _FakeLLM(merge_lines=True), "en")   # repli ligne par ligne
     assert all(x.text.startswith("EN:") for x in tr2.segments)
+
+
+def test_updater(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    from transcr8.system import updater
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("fredchicoine-transcr8-abc1234/Installer Transcr8.command", "#!/bin/bash\n")
+        z.writestr("fredchicoine-transcr8-abc1234/transcr8/__init__.py", "")
+    seen = []
+
+    def fake(req):
+        seen.append(req)
+        url = req.full_url
+        if url.endswith("/commits/main"):
+            return json.dumps({"sha": "abc1234full", "commit": {"message": "Nouveau\n\ndétail",
+                                                               "committer": {"date": "2026-12-14T10:00:00Z"}}}).encode()
+        if "/compare/" in url:
+            return json.dumps({"commits": [{"commit": {"message": "A"}}, {"commit": {"message": "B\nx"}}]}).encode()
+        return buf.getvalue()
+    monkeypatch.setattr(updater, "_opener", fake)
+    last = updater.latest("tok")
+    assert (last.sha, last.message, last.date) == ("abc1234full", "Nouveau", "2026-12-14")
+    assert updater.changes_since("tok", "old", last.sha) == ["B", "A"]
+    src = updater.download("tok", last.sha, tmp_path / "dl")
+    assert (src / "Installer Transcr8.command").is_file() and updater.installed_sha(src) == "abc1234full"
+    assert seen[0].get_header("Authorization") == "Bearer tok"

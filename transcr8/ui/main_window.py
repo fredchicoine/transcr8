@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QLineEdit, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
                                QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
                                QSlider, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
@@ -334,6 +334,10 @@ class MainWindow(QMainWindow):
         about.setMenuRole(QAction.AboutRole)   # placé dans le menu « Transcr8 » sur Mac
         about.triggered.connect(self.about)
         m.addAction(about)
+        a = QAction("Rechercher une mise à jour…", self)
+        a.setMenuRole(QAction.ApplicationSpecificRole)
+        a.triggered.connect(self.check_update)
+        m.addAction(a)
         a = QAction("Créer un rapport pour le soutien technique…", self)
         a.triggered.connect(self.support_report)
         m.addAction(a)
@@ -1452,6 +1456,67 @@ class MainWindow(QMainWindow):
         self.status(f"« {rec.name} » ajouté au cerveau.")
 
     # ================= Divers =================
+    def check_update(self):
+        from transcr8.system import updater
+        if self.engine.recording:
+            QMessageBox.information(self, "Mise à jour", "Arrêtez l'enregistrement avant de mettre à jour.")
+            return
+        token = updater.get_token()
+        if not token:
+            token, ok = QInputDialog.getText(
+                self, "Mise à jour — accès au dépôt",
+                "Collez le jeton GitHub de Captiv8 (lecture seule).\n\n"
+                "Pour le créer : GitHub > Settings > Developer settings > Fine-grained tokens,\n"
+                "dépôt « transcr8 » seulement, permission Contents : Read-only.\n\n"
+                "Il est rangé dans le trousseau du Mac et n'est demandé qu'une fois.",
+                QLineEdit.Password)
+            token = token.strip()
+            if not ok or not token:
+                return
+            remember = True
+        else:
+            remember = False
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            last = updater.latest(token)
+            mine = updater.installed_sha()
+            notes = updater.changes_since(token, mine, last.sha) if mine and mine != last.sha else []
+        except updater.UpdateError as e:
+            QApplication.restoreOverrideCursor()
+            if "jeton" in str(e).lower() and not remember:
+                updater.forget_token()
+            QMessageBox.warning(self, "Mise à jour", str(e))
+            return
+        finally:
+            if QApplication.overrideCursor():
+                QApplication.restoreOverrideCursor()
+        if remember:
+            updater.set_token(token)
+        if mine == last.sha:
+            QMessageBox.information(self, "Mise à jour", f"Transcr8 est à jour ({__version__}, {last.date}).")
+            return
+        detail = "\n".join("• " + n for n in notes[:12]) if notes else f"• {last.message}"
+        q = QMessageBox.question(
+            self, "Mise à jour disponible",
+            f"Une nouvelle version est disponible ({last.date}) :\n\n{detail}\n\n"
+            "Transcr8 va se fermer, s'installer dans le Terminal (quelques minutes) puis se rouvrir.\n"
+            "Vos sessions, voix, lexiques et réglages sont conservés.\n\nMettre à jour maintenant ?")
+        if q != QMessageBox.Yes:
+            return
+        if self.session is not None:
+            self.session.save(force=True)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            src = updater.download(token, last.sha)
+            updater.launch_installer(src)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Mise à jour", f"Téléchargement impossible : {e}")
+            return
+        QApplication.restoreOverrideCursor()
+        logging.getLogger(__name__).info("Mise à jour vers %s lancée", last.sha[:8])
+        QApplication.quit()
+
     def support_report(self):
         from transcr8.system.support import make_report
         extra = {"recording": self.engine.recording, "reconnects": self.engine.reconnects,

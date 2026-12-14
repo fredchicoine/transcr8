@@ -96,6 +96,20 @@ L'audio (WAV mis à jour toutes les 2 secondes) et le texte (sauvegardé à chaq
 
 ---
 
+### Mettre à jour en un clic
+
+Choisissez **Aide > Rechercher une mise à jour…**.
+
+- Si une version plus récente existe sur GitHub, Transcr8 montre ce qui a changé.
+- Si vous acceptez, l'application se ferme et l'installation se fait dans le Terminal, sans question. Transcr8 se rouvre ensuite.
+- Les modèles déjà téléchargés sont gardés. Les sessions, les voix, les lexiques et les réglages sont conservés.
+- Le dépôt est privé. La première fois, collez un **jeton GitHub en lecture seule** :
+  - GitHub > Settings > Developer settings > Fine-grained tokens ;
+  - accès au dépôt « transcr8 » seulement ;
+  - permission *Contents : Read-only*.
+- Le jeton est rangé dans le trousseau du Mac.
+- Après une installation faite à la main, la première vérification propose toujours la mise à jour, parce que la version installée n'est pas encore connue.
+
 ### Résumé et traduction (sur le Mac, rien n'est envoyé)
 
 - **Fichier > Résumé de la session…** crée un résumé en Word et en texte, en français ou en anglais.

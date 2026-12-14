@@ -186,4 +186,8 @@ echo "  • Au premier enregistrement, macOS demandera l'accès au micro : cliqu
 echo "  • Pour mettre à jour : relancez ce fichier. Pour désinstaller : « Désinstaller Transcr8.command »."
 echo
 open "$APP"
+if [[ "${TRANSCR8_AUTO:-}" == "1" ]]; then   # mise à jour lancée depuis Transcr8
+  echo "Mise à jour terminée. Cette fenêtre peut être fermée."
+  exit 0
+fi
 read -r -p "Appuyez sur Entrée pour fermer cette fenêtre…" _ || true
