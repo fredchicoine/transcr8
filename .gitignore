@@ -9,3 +9,4 @@ packaging/Transcr8.icns
 *.zip
 node_modules/
 companion/captiv8-transcr8/*.tgz
+companion/captiv8-transcr8/pkg/
