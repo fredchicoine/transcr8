@@ -219,6 +219,46 @@ def _turns_single(items, opt, tc, width, name_style) -> list:
     return flows
 
 
+# ---------------------------------------------------------------- couleur d'accent
+CAPTIV8_RED = "#ff0000"
+
+
+def accent_from_logo(path: str) -> str:
+    """Couleur dominante d'un logo (ignore blanc, noir, gris et transparence),
+    assombrie au besoin pour rester lisible sur fond blanc. Repli : rouge Captiv8."""
+    try:
+        import colorsys
+
+        from PIL import Image
+        im = Image.open(path).convert("RGBA")
+        im.thumbnail((160, 160))
+        counts: dict = {}
+        import numpy as np
+        for r, g, b, a in np.asarray(im).reshape(-1, 4).tolist():
+            if a < 128:
+                continue
+            h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+            if s < 0.25 or l < 0.12 or l > 0.9:      # blanc, noir, gris
+                continue
+            key = (r // 16, g // 16, b // 16)
+            counts[key] = counts.get(key, 0) + 1
+        if not counts:
+            return CAPTIV8_RED
+        r, g, b = (v * 16 + 8 for v in max(counts, key=counts.get))
+        h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        l = min(l, 0.45)                              # contraste sur blanc
+        r, g, b = (round(v * 255) for v in colorsys.hls_to_rgb(h, l, s))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception:
+        return CAPTIV8_RED
+
+
+def _set_accent(hex_color: str) -> None:
+    """Toutes les références à RED (styles, filets, marqueurs) suivent la couleur choisie."""
+    c = colors.HexColor(hex_color)
+    RED.red, RED.green, RED.blue = c.red, c.green, c.blue
+
+
 # ---------------------------------------------------------------- marque (Captiv8 ou client)
 class Brand:
     """Quel logo et quelle signature afficher.
@@ -246,6 +286,8 @@ class Brand:
             self.name, self.sub = session.client or "", ""
             self.credit_bold, self.credit = session.client or "", ""
         self.author = session.client if mode == "client" and session.client else "Captiv8"
+        follow = getattr(opt, "client_color", True)
+        self.accent = accent_from_logo(client_logo) if mode != "captiv8" and follow else CAPTIV8_RED
 
 
 _BRAND: Brand | None = None
@@ -353,7 +395,7 @@ def _cover_flows(session, tc, width):
     fl.append(P(_meta_line(session, tc), g))
     sps = session.used_speakers()
     if sps:
-        fl += [Spacer(1, 26), P('<font color="#ff0000"><b>INTERVENANTS</b></font>', _s("ch", fontSize=8,
+        fl += [Spacer(1, 26), P(f'<font color="{_BRAND.accent}"><b>INTERVENANTS</b></font>', _s("ch", fontSize=8,
                                                                                     alignment=TA_CENTER))]
         fl.append(Spacer(1, 6))
         for sp in sps:
@@ -365,6 +407,7 @@ def _cover_flows(session, tc, width):
 def render_pdf(session: Session, path: Path, opt, items, tc, style: str = "epure") -> Path:
     global _BRAND
     _BRAND = Brand(session, opt)
+    _set_accent(_BRAND.accent)
     width = W - 2 * M
     first_top = {"epure": 1.6 * cm, "bandeau": 3.0 * cm, "couverture": 2.2 * cm}[style]
     later_top = {"epure": 2.3 * cm, "bandeau": 2.3 * cm, "couverture": 2.2 * cm}[style]

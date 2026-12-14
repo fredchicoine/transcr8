@@ -24,6 +24,7 @@ class ExportOptions:
     speaker_roles: bool = True        # fonction à la première prise de parole
     style: str = "bandeau"            # epure | bandeau | couverture (PDF et Word)
     brand: str = "captiv8"            # captiv8 | client | both (logo affiché ; client = opt.logo)
+    client_color: bool = True         # avec le logo du client, l'accent prend la couleur du logo
 
 
 @dataclass
@@ -202,7 +203,7 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
     from transcr8.config import asset
     from transcr8.export.pdf_brand import _meta_line
 
-    RED, INK, GREY = RGBColor(0xFF, 0, 0), RGBColor(0x1D, 0x1D, 0x1B), RGBColor(0x77, 0x78, 0x7B)
+    INK, GREY = RGBColor(0x1D, 0x1D, 0x1B), RGBColor(0x77, 0x78, 0x7B)
     d = docx.Document()
     st = d.styles["Normal"]
     st.font.name = "Helvetica"
@@ -215,6 +216,8 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
     sec.bottom_margin = Cm(2.0)
     from transcr8.export.pdf_brand import Brand, _fit
     br = Brand(session, opt)
+    ACC = br.accent.lstrip("#").upper()
+    RED = RGBColor.from_string(ACC)          # accent : rouge Captiv8 ou couleur du client
     # En-tête sur chaque page : logo Captiv8 ou logo du client
     hp = sec.header.paragraphs[0]
     if opt.style == "bandeau":
@@ -227,7 +230,7 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
         pPr.append(shd)
         bdr = OxmlElement("w:pBdr")
         bot = OxmlElement("w:bottom")
-        for k, v in (("w:val", "single"), ("w:sz", "24"), ("w:space", "4"), ("w:color", "FF0000")):
+        for k, v in (("w:val", "single"), ("w:sz", "24"), ("w:space", "4"), ("w:color", ACC)):
             bot.set(qn(k), v)
         bdr.append(bot)
         pPr.append(bdr)
@@ -307,7 +310,7 @@ def to_docx(session: Session, path: Path, opt: ExportOptions) -> Path:
             body.paragraph_format.space_after = Pt(8)
             if opt.style != "epure":          # Bandeau / Couverture : filet rouge à gauche du texte
                 body.paragraph_format.left_indent = Cm(0.45)
-                _docx_left_bar(body)
+                _docx_left_bar(body, ACC)
             for i, (txt, unc) in enumerate(bl):
                 run = body.add_run(("" if i == 0 else " ") + txt)
                 if unc and opt.highlight_uncertain:

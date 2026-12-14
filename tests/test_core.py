@@ -231,3 +231,18 @@ def test_client_logo_modes(tmp_path):
     # sans fichier de logo, on revient à Captiv8
     p = export(s, "Texte (.txt)", tmp_path / "o_none", ExportOptions(logo="", brand="client"))
     assert "Captiv8" in p.read_text("utf-8")
+
+
+def test_accent_from_logo(tmp_path):
+    from PIL import Image
+    from transcr8.export.pdf_brand import CAPTIV8_RED, accent_from_logo
+    blue = tmp_path / "b.png"
+    im = Image.new("RGB", (200, 100), (255, 255, 255))
+    im.paste((0, 92, 147), (0, 0, 120, 100))
+    im.save(blue)
+    c = accent_from_logo(str(blue))
+    r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+    assert b > r and b > 100                           # bleu détecté
+    grey = tmp_path / "g.png"
+    Image.new("RGB", (50, 50), (128, 128, 128)).save(grey)
+    assert accent_from_logo(str(grey)) == CAPTIV8_RED   # logo sans couleur : rouge Captiv8

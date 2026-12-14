@@ -808,6 +808,7 @@ class MainWindow(QMainWindow):
         kinds, opt = dlg.values()
         self.s.export_logo, self.s.export_timestamps, self.s.timecode_offset = opt.logo, opt.timestamps, opt.offset
         self.s.export_style, self.s.export_brand = opt.style, opt.brand
+        self.s.export_client_color = opt.client_color
         if opt.brand != "captiv8" and self.session.client and opt.logo:
             self.s.client_logos[self.session.client] = opt.logo   # retrouvé à la prochaine session de ce client
         self.s.save()

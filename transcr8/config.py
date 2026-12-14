@@ -75,6 +75,7 @@ class Settings:
     export_logo: str = ""
     export_style: str = "bandeau"       # epure | bandeau | couverture
     export_brand: str = "captiv8"     # captiv8 | client | both
+    export_client_color: bool = True
     client_logos: dict = field(default_factory=dict)   # nom du client → logo (mémorisé)
     export_timestamps: bool = True
     timecode_offset: float = 0.0

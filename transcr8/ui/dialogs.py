@@ -484,6 +484,12 @@ class ExportDialog(QDialog):
         lw = QWidget()
         lw.setLayout(lrow)
         f.addRow("Logo du client", lw)
+        self.client_color = QCheckBox("Utiliser la couleur du logo du client")
+        self.client_color.setChecked(settings.export_client_color)
+        f.addRow(self.client_color)
+        self.brand.currentIndexChanged.connect(
+            lambda: self.client_color.setEnabled(self.brand.currentData() != "captiv8"))
+        self.client_color.setEnabled(self.brand.currentData() != "captiv8")
         self.brand.currentIndexChanged.connect(lambda: lw.setEnabled(self.brand.currentData() != "captiv8"))
         lw.setEnabled(self.brand.currentData() != "captiv8")
         f.addRow(_buttons(self, "Exporter"))
@@ -504,4 +510,5 @@ class ExportDialog(QDialog):
         return kinds, ExportOptions(mode=self.mode.currentData(), timestamps=self.ts.isChecked(),
                                     offset=self.offset.value(), markers=self.markers.isChecked(),
                                     highlight_uncertain=self.unc.isChecked(), logo=self.logo.text(),
-                                    style=self.style.currentData(), brand=self.brand.currentData())
+                                    style=self.style.currentData(), brand=self.brand.currentData(),
+                                    client_color=self.client_color.isChecked())
