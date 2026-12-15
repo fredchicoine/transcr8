@@ -6,14 +6,27 @@ Plateforme : **macOS 13 ou plus récent, Mac Apple Silicon (M1 à M4)**. Recomma
 
 ---
 
-## Documents à télécharger
+## Documents
 
-| | Français | English |
-|---|---|---|
-| **Brochure client** : ce que fait Transcr8 et ce que vous recevez | [PDF](docs/marketing/Transcr8_Brochure_client.pdf) | [PDF](docs/marketing/Transcr8_Brochure_client_EN.pdf) |
-| **Guide rapide** : faire fonctionner Transcr8 en 4 étapes | [PDF](docs/utilisation/Transcr8_Guide_rapide.pdf) | [PDF](docs/utilisation/Transcr8_Quick_guide.pdf) |
-| **Préparer votre événement** (pour le client) | [PDF](docs/client/Transcr8_Guide_preparation_client.pdf) | [PDF](docs/client/Transcr8_Client_preparation_guide.pdf) |
-| **Fiche pour les conférenciers** | [PDF](docs/Fiche_conferencier_Transcr8.pdf) | |
+Cliquez sur une page pour ouvrir le PDF complet.
+
+### Brochure client : ce que fait Transcr8 et ce que vous recevez
+
+<a href="docs/marketing/Transcr8_Brochure_client.pdf"><img src="docs/apercus/readme/brochure_fr-1.png" width="49%"></a> <a href="docs/marketing/Transcr8_Brochure_client.pdf"><img src="docs/apercus/readme/brochure_fr-2.png" width="49%"></a>
+
+🇬🇧 English version: [Transcr8 client brochure (PDF)](docs/marketing/Transcr8_Brochure_client_EN.pdf)
+
+### Guide rapide : faire fonctionner Transcr8 en 4 étapes
+
+<a href="docs/utilisation/Transcr8_Guide_rapide.pdf"><img src="docs/apercus/readme/guide_fr-1.png" width="49%"></a> <a href="docs/utilisation/Transcr8_Guide_rapide.pdf"><img src="docs/apercus/readme/guide_fr-2.png" width="49%"></a>
+
+🇬🇧 English version: [Transcr8 quick guide (PDF)](docs/utilisation/Transcr8_Quick_guide.pdf)
+
+### Préparer votre événement (pour le client) · Fiche pour les conférenciers
+
+<a href="docs/client/Transcr8_Guide_preparation_client.pdf"><img src="docs/apercus/readme/prep_fr-1.png" width="49%"></a> <a href="docs/Fiche_conferencier_Transcr8.pdf"><img src="docs/apercus/readme/fiche-1.png" width="49%"></a>
+
+🇬🇧 English version: [Client preparation guide (PDF)](docs/client/Transcr8_Client_preparation_guide.pdf)
 
 ---
 
