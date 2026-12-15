@@ -1463,6 +1463,12 @@ class MainWindow(QMainWindow):
             return
         token = updater.get_token()
         if not token:
+            try:   # dépôt public : pas de jeton à demander
+                updater.latest("")
+                token = ""
+            except updater.UpdateError:
+                token = None
+        if token is None:
             token, ok = QInputDialog.getText(
                 self, "Mise à jour — accès au dépôt",
                 "Collez le jeton GitHub de Captiv8 (lecture seule).\n\n"

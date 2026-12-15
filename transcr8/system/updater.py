@@ -82,9 +82,11 @@ class UpdateError(Exception):
 
 
 def _req(url: str, token: str) -> urllib.request.Request:
-    return urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Transcr8-updater"})
+    h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+         "User-Agent": "Transcr8-updater"}
+    if token:   # dépôt public : aucun jeton requis
+        h["Authorization"] = f"Bearer {token}"
+    return urllib.request.Request(url, headers=h)
 
 
 def _call(url: str, token: str) -> bytes:
