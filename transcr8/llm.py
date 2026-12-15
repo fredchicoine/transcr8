@@ -27,7 +27,7 @@ class Backend(Protocol):
 def model_path() -> Path | None:
     for name in LLM_MODELS:
         p = models_dir() / name
-        if (p / "config.json").is_file():
+        if (p / "config.json").is_file() and any(p.glob("*.safetensors")):   # téléchargement complet
             return p
     return None
 

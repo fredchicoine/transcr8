@@ -95,7 +95,7 @@ else
   (cd "$APPCODE" && "$VENV/bin/python" packaging/download_models.py) || fail "Téléchargement des modèles impossible."
   ok "Modèles installés"
 fi
-if ! ls -d "$APPCODE"/models/qwen2.5-*-instruct-4bit >/dev/null 2>&1; then
+if ! ls "$APPCODE"/models/qwen2.5-*-instruct-4bit/*.safetensors >/dev/null 2>&1; then   # dossier sans poids = téléchargement interrompu
   # résumé et traduction : facultatif, l'installation continue même si ce téléchargement échoue
   if (cd "$APPCODE" && "$VENV/bin/python" packaging/download_models.py --llm); then
     ok "Modèle de résumé et de traduction installé"

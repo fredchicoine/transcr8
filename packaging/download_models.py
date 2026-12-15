@@ -41,7 +41,13 @@ if LLM_ONLY:
 for local, repo in MODELS.items():
     dst = ROOT / local
     print(f"→ {repo}  ⇒  {dst}")
-    snapshot_download(repo, local_dir=dst)
+    for attempt in range(3):   # un téléchargement interrompu reprend où il s'était arrêté
+        snapshot_download(repo, local_dir=dst)
+        if not repo.startswith("mlx-community/Qwen") or any(dst.glob("*.safetensors")):
+            break
+        print("  Fichiers du modèle incomplets, nouvelle tentative…")
+    else:
+        sys.exit(f"Le modèle {repo} n'a pas pu être téléchargé au complet. Relancez plus tard.")
 
 if LLM_ONLY:
     print("Modèle de langue prêt dans", ROOT)
